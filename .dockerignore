@@ -1,0 +1,17 @@
+# Keep the build context small + force a fresh in-image build.
+target
+web/target
+web/**/target
+web/**/dist
+data
+uploads
+docs/book
+e2e/node_modules
+e2e/test-results
+e2e/playwright-report
+.git
+.github
+# secrets / local env (never bake into an image)
+.env
+**/*.env
+!**/*.env.example

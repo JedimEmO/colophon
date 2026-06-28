@@ -1,0 +1,18 @@
+# Automatic HTTPS reverse proxy. Caddy obtains + renews a Let's Encrypt cert for
+# $DOMAIN (provided DNS for $DOMAIN points here and ports 80/443 are reachable),
+# then forwards to the colophon container. reverse_proxy streams SSE, so /mcp works.
+{$DOMAIN} {
+	# Compress responses (the wasm bundle especially).
+	encode zstd gzip
+
+	# Content-hashed assets + fonts never change for a URL → cache hard. The HTML
+	# shell must not be cached so a new deploy's asset hashes are picked up.
+	@immutable path *.wasm *.js /fonts/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@dynamic not path *.wasm *.js /fonts/*
+	header @dynamic Cache-Control "no-cache"
+
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	reverse_proxy colophon:3000
+}

@@ -1,0 +1,34 @@
+# Single-droplet stack: colophon behind Caddy (automatic HTTPS). Build the image
+# OFF the host and set COLOPHON_IMAGE (see DEPLOY.md); the host only runs it.
+# Copy .env.example -> .env and app.env.example -> app.env first.
+
+services:
+  colophon:
+    image: ${COLOPHON_IMAGE:-colophon:latest}
+    restart: unless-stopped
+    env_file: ./app.env
+    volumes:
+      - colophondata:/data        # SQLite db + uploaded media (persistent)
+    expose:
+      - "3000"                     # internal only; Caddy reaches it on the compose net
+    stop_grace_period: 20s         # graceful SQLite checkpoint on stop
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - colophon
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data           # Let's Encrypt certs (persistent)
+      - caddy_config:/config
+
+volumes:
+  colophondata:
+  caddy_data:
+  caddy_config:
