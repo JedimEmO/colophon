@@ -1,0 +1,13 @@
+# Frontend workspace — kept separate from the backend workspace so a `cargo
+# --workspace` over the engine never builds the wasm cdylib natively, and so the
+# dwind resolver-2 world stays isolated. Builds on STABLE Rust.
+[workspace]
+members = ["colophon-admin-ui", "example"]
+resolver = "2"
+
+# Stable-Rust release build. (An opt-in min-size profile using nightly `build-std`
+# is documented in the docs site; not required to build.)
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1

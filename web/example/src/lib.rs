@@ -1,0 +1,68 @@
+//! colophon example app: a minimal host that renders its own public pages and
+//! delegates `#/admin/*` to the reusable `colophon-admin-ui` admin interface.
+
+mod pages;
+mod router;
+
+use std::sync::Arc;
+
+use dominator::{body, clone, html, Dom};
+use dwind::prelude::*;
+use dwind_macros::dwclass;
+use dwui::theme::prelude::ColorsCssVariables;
+use futures_signals::signal::SignalExt;
+
+use colophon_admin_ui::{admin, components, App, APP_KEYFRAMES};
+use router::{make_app_router, Route};
+
+#[cfg(not(test))]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+async fn main() {
+    console_error_panic_hook::set_once();
+    wasm_log::init(Default::default());
+
+    let app = App::new();
+    dominator::replace_dom(&body().parent_node().unwrap(), &body(), main_view(app));
+}
+
+// `DWIND_COLORS` is the palette map consumed by `ColorsCssVariables::new`; dwind
+// marks it deprecated but ships no map-shaped replacement, so allow it here.
+#[allow(deprecated)]
+fn main_view(app: Arc<App>) -> Dom {
+    dwind::stylesheet();
+    // The default colophon theme is a curation of dwind's stock palettes; swap
+    // these to re-skin the app.
+    dwui::theme::apply_style_sheet(Some(ColorsCssVariables::new(
+        &DWIND_COLORS["apple"],     // primary / accent
+        &DWIND_COLORS["woodsmoke"], // text on primary
+        &DWIND_COLORS["woodsmoke"], // background (near-black)
+        &DWIND_COLORS["red"],       // error
+    )));
+    dominator::stylesheet_raw(APP_KEYFRAMES);
+
+    html!("div", {
+        .dwclass!("text-woodsmoke-100 bg-woodsmoke-950 h-full overflow-y-auto overflow-x-hidden")
+        .child(components::top_nav(&app))
+        .child(html!("main", {
+            .child_signal(make_app_router().signal().map(clone!(app => move |route| {
+                Some(render(app.clone(), route))
+            })))
+        }))
+        .child(components::footer(&app))
+    })
+}
+
+fn render(app: Arc<App>, route: Route) -> Dom {
+    match route {
+        Route::Home => pages::home::home_page(app),
+        Route::Blog => pages::blog::blog_list_page(app),
+        Route::BlogPost(slug) => pages::blog::blog_post_page(app, slug),
+        Route::Videos => pages::misc::videos_page(app),
+        Route::Projects => pages::misc::projects_page(app),
+        Route::ProjectDetail(slug) => pages::misc::project_page(app, slug),
+        Route::About => pages::misc::about_page(app),
+        // Everything under `#/admin/*` is the reusable admin UI.
+        Route::Admin(route) => admin::view(app, &route),
+        Route::NotFound => pages::misc::not_found(),
+    }
+}

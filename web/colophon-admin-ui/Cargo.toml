@@ -1,0 +1,56 @@
+[package]
+name = "colophon-admin-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "colophon CMS — reusable dominator/WASM admin UI + UI kit"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# The shared API contract (client feature) — path dep into the backend workspace.
+colophon-api = { path = "../../crates/colophon-api", default-features = false, features = ["client"] }
+
+# dwind / dwui — published on crates.io.
+dwind = "0.7.0"
+dwind-macros = "0.4.0"
+dwui = "0.9.0"
+
+dominator = "0.5"
+futures = "0.3"
+futures-signals = "0.3"
+gloo-timers = { version = "0.3.0", features = ["futures"] }
+matchit = "0.8"
+once_cell = "1.20"
+log = "0.4"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+serde_json = "1"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Location",
+    "Storage",
+    "Url",
+    "UrlSearchParams",
+    "History",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlTextAreaElement",
+    "Element",
+    "DomTokenList",
+    "IntersectionObserver",
+    "IntersectionObserverEntry",
+    "IntersectionObserverInit",
+    "KeyboardEvent",
+    "BeforeUnloadEvent",
+    "File",
+    "FileList",
+    "Blob",
+    "FormData",
+    "Request",
+    "RequestInit",
+    "Response",
+    "Headers",
+] }

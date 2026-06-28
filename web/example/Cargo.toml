@@ -1,0 +1,26 @@
+[package]
+name = "example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "colophon example app — the reusable admin UI + a minimal public site"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+colophon-admin-ui = { path = "../colophon-admin-ui" }
+colophon-api = { path = "../../crates/colophon-api", default-features = false, features = ["client"] }
+
+dwind = "0.7.0"
+dwind-macros = "0.4.0"
+dwui = "0.9.0"
+dominator = "0.5"
+futures-signals = "0.3"
+matchit = "0.8"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+wasm-log = "0.3"
+log = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Location", "Url"] }

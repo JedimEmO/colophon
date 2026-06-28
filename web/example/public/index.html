@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="colophon — a small, fast, full-Rust CMS.">
+    <link data-trunk rel="rust" href="../Cargo.toml" data-wasm-opt="z">
+    <title>colophon</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230a0a0b'/%3E%3Crect x='9' y='8' width='14' height='16' rx='2' fill='none' stroke='%2361BD4C' stroke-width='2.5'/%3E%3Cline x1='13' y1='8' x2='13' y2='24' stroke='%2361BD4C' stroke-width='2'/%3E%3C/svg%3E">
+    <meta name="theme-color" content="#0a0a0b">
+    <!-- Self-hosted variable fonts (no third-party origin, no render-blocking CSS). -->
+    <link data-trunk rel="copy-dir" href="fonts">
+    <link rel="preload" href="/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+    <style type="text/css">
+        @font-face {
+            font-family: 'Inter';
+            font-style: normal;
+            font-weight: 400 600;
+            font-display: swap;
+            src: url('/fonts/inter.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'Space Grotesk';
+            font-style: normal;
+            font-weight: 400 700;
+            font-display: swap;
+            src: url('/fonts/space-grotesk.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'JetBrains Mono';
+            font-style: normal;
+            font-weight: 400 600;
+            font-display: swap;
+            src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+        }
+
+        :root { color-scheme: dark; }
+        html { background-color: #0a0a0b; scroll-behavior: smooth; }
+        body {
+            margin: 0;
+            font-family: 'Inter', sans-serif;
+            text-rendering: optimizeLegibility;
+            -webkit-font-smoothing: antialiased;
+        }
+        .font-display { font-family: 'Space Grotesk', 'Inter', sans-serif; }
+        .font-code { font-family: 'JetBrains Mono', monospace; }
+        ::selection { background-color: #61BD4C; color: #031000; }
+
+        /* Article body typography (rendered server-side HTML) */
+        .prose { color: #c9d1d9; line-height: 1.7; }
+        .prose h1, .prose h2, .prose h3 { color: #f0f6fc; font-family: 'Space Grotesk', sans-serif; margin-top: 1.5em; margin-bottom: 0.4em; }
+        .prose p { margin: 0.8em 0; }
+        .prose a { color: #61BD4C; }
+        .prose ul, .prose ol { padding-left: 1.5em; }
+        .prose img { max-width: 100%; border-radius: 8px; }
+        .prose blockquote { border-left: 3px solid #30363d; padding-left: 1em; color: #8b949e; margin: 1em 0; }
+        .prose code { font-family: 'JetBrains Mono', monospace; background: #161b22; padding: 0.15em 0.35em; border-radius: 4px; font-size: 0.9em; }
+        .prose pre.code { background: #0d1117; border: 1px solid #21262d; border-radius: 8px; padding: 1em; overflow-x: auto; }
+        .prose pre.code code { background: transparent; padding: 0; font-size: 0.875em; }
+        .prose table { border-collapse: collapse; margin: 1em 0; }
+        .prose td, .prose th { border: 1px solid #30363d; padding: 0.4em 0.6em; }
+
+        /* syntect (Spaced class style) — GitHub-dark-ish scope colors */
+        .prose .comment, .prose .punctuation.definition.comment { color: #6a737d; font-style: italic; }
+        .prose .keyword, .prose .storage { color: #ff7b72; }
+        .prose .string, .prose .string.quoted { color: #a5d6ff; }
+        .prose .constant, .prose .constant.numeric, .prose .constant.language { color: #79c0ff; }
+        .prose .entity.name.function, .prose .support.function, .prose .meta.function .entity.name { color: #d2a8ff; }
+        .prose .entity.name.type, .prose .support.type, .prose .storage.type { color: #7ee787; }
+        .prose .variable, .prose .variable.parameter { color: #ffa657; }
+        .prose .support.macro, .prose .entity.name.macro { color: #d2a8ff; }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                transition-delay: 0ms !important;
+            }
+        }
+    </style>
+</head>
+</html>

@@ -1,0 +1,17 @@
+[build]
+target = "public/index.html"
+minify = "always"
+
+[serve]
+port = 8811
+
+# Dev proxies so the browser hits one origin (no CORS) and the typed client's
+# same-origin "/api" URL forwards to the backend on :3000.
+[[proxy]]
+backend = "http://localhost:3000/api"
+
+[[proxy]]
+backend = "http://localhost:3000/auth"
+
+[clean]
+cargo = true
