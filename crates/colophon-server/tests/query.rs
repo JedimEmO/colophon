@@ -205,3 +205,22 @@ async fn limits_reject_abuse() {
         .await
         .assert_status(StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn text_match_defined_and_ne_operators() {
+    let s = server().await;
+    seed(&s).await; // "Rust Tips", "Premium" (both published), "Draft" (no publish date)
+
+    // matches: case-insensitive substring on a text field
+    let m = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "matches": { "field": "title", "pattern": "RUST" } } })).await;
+    assert_eq!(m.total, 1);
+    // is_defined: only the two published posts have a published_at
+    let d = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "is_defined": { "field": "published_at" } } })).await;
+    assert_eq!(d.total, 2);
+    // ne: everything but the draft slug
+    let ne = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "compare": { "field": "slug", "op": "ne", "value": { "kind": "str", "value": "draft" } } } })).await;
+    assert_eq!(ne.total, 2);
+}

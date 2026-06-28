@@ -10,7 +10,7 @@ use axum_test::multipart::{MultipartForm, Part};
 use colophon_api::{Post, UploadResponse};
 use serde_json::json;
 
-use common::{ADMIN, MEMBER, server_with_media};
+use common::{ADMIN, MEMBER, media_harness, server_with_media};
 
 // The 8-byte PNG signature is all `detect_image_type` needs to accept it.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\ncolophon-test-pixels";
@@ -186,4 +186,29 @@ async fn session_cookie_carries_member_identity() {
     assert_eq!(resp.status_code(), StatusCode::OK);
     // No cookie ⇒ blocked.
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn reconcile_backfills_media_references() {
+    let h = media_harness().await;
+    let s = &h.server;
+    let img = upload(s).await;
+    s.post("/api/v1/admin/posts")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Backfill", "body_markdown": "x", "tags": [], "publish": true, "cover_image_id": img,
+            "acl": { "read": ["aud:premium"], "write": ["role:editor"] } }))
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(download_status(s, Some(MEMBER), &img).await, StatusCode::OK);
+
+    // Simulate a pre-feature database: wipe the reference table ⇒ blob orphaned.
+    sqlx::query("DELETE FROM media_references")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(download_status(s, Some(MEMBER), &img).await, StatusCode::NOT_FOUND);
+
+    // The startup reconcile rebuilds references from existing content.
+    h.service.reconcile_media_references().await.unwrap();
+    assert_eq!(download_status(s, Some(MEMBER), &img).await, StatusCode::OK);
 }

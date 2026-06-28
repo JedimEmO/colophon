@@ -97,3 +97,22 @@ test('site copy editor (authed)', async ({ page }) => {
   await boot(page);
   await shot(page, 'admin-site');
 });
+
+// End-to-end access control in the browser: a `aud:premium`-restricted post is
+// hidden from the anonymous public blog, while a public one shows.
+test('public blog hides ACL-restricted posts', async ({ page }) => {
+  const create = async (title: string, acl?: object) => {
+    const resp = await page.request.post('/api/v1/admin/posts', {
+      headers: { authorization: `Bearer ${DEV_TOKEN}` },
+      data: { title, body_markdown: 'x', tags: [], publish: true, ...(acl ? { acl } : {}) },
+    });
+    expect(resp.status()).toBe(201);
+  };
+  await create('Public e2e article');
+  await create('Members only e2e article', { read: ['aud:premium'], write: ['role:editor'] });
+
+  await page.goto('/#/blog');
+  await boot(page);
+  await expect(page.getByText('Public e2e article')).toBeVisible();
+  await expect(page.getByText('Members only e2e article')).toHaveCount(0);
+});

@@ -15,9 +15,11 @@ use colophon_server::access::Authorizer;
 use colophon_server::build_router;
 use colophon_server::markdown::{MarkdownRenderer, PulldownSyntectRenderer};
 use colophon_server::media::{MediaGuardState, MediaServiceImpl, MediaStorage, media_acl_guard};
+use colophon_server::service::CmsServiceImpl;
 use colophon_server::service_from_pool;
 use colophon_server::sqlite::memory_pool;
 use ras_auth_core::{AuthError, AuthFuture, AuthProvider, AuthenticatedUser};
+use sqlx::sqlite::SqlitePool;
 
 pub const ADMIN: &str = "admin-token";
 /// A member whose identity metadata grants the `premium` audience (no admin).
@@ -73,9 +75,16 @@ async fn build(authorizer: Option<Arc<dyn Authorizer>>) -> TestServer {
     TestServer::new(build_router(service, make_auth())).expect("server")
 }
 
-/// A server with the CMS router **and** the ACL-guarded media router merged (as
-/// `main.rs` assembles them), so media-download access control can be exercised.
-pub async fn server_with_media() -> TestServer {
+/// The CMS router **and** the ACL-guarded media router merged (as `main.rs`
+/// assembles them), plus a handle to the guard's service + the pool — so tests
+/// can drive media access control *and* poke the DB (e.g. the reconcile backfill).
+pub struct MediaHarness {
+    pub server: TestServer,
+    pub service: Arc<CmsServiceImpl>,
+    pub pool: SqlitePool,
+}
+
+pub async fn media_harness() -> MediaHarness {
     let pool = memory_pool().await.expect("pool");
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(PulldownSyntectRenderer::new());
     let cms_service = service_from_pool(pool.clone(), renderer.clone());
@@ -87,11 +96,20 @@ pub async fn server_with_media() -> TestServer {
         .build()
         .layer(axum::middleware::from_fn_with_state(
             MediaGuardState {
-                service: guard_service,
+                service: guard_service.clone(),
                 auth: Arc::new(make_auth()),
             },
             media_acl_guard,
         ));
     let app = build_router(cms_service, make_auth()).merge(media_router);
-    TestServer::new(app).expect("server")
+    MediaHarness {
+        server: TestServer::new(app).expect("server"),
+        service: guard_service,
+        pool,
+    }
+}
+
+/// Convenience: just the server (most media tests don't need the handle).
+pub async fn server_with_media() -> TestServer {
+    media_harness().await.server
 }
