@@ -10,9 +10,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum_test::TestServer;
+use colophon_api::MediaServiceBuilder;
 use colophon_server::access::Authorizer;
 use colophon_server::build_router;
 use colophon_server::markdown::{MarkdownRenderer, PulldownSyntectRenderer};
+use colophon_server::media::{MediaGuardState, MediaServiceImpl, MediaStorage, media_acl_guard};
 use colophon_server::service_from_pool;
 use colophon_server::sqlite::memory_pool;
 use ras_auth_core::{AuthError, AuthFuture, AuthProvider, AuthenticatedUser};
@@ -69,4 +71,27 @@ async fn build(authorizer: Option<Arc<dyn Authorizer>>) -> TestServer {
         service = service.with_authorizer(a);
     }
     TestServer::new(build_router(service, make_auth())).expect("server")
+}
+
+/// A server with the CMS router **and** the ACL-guarded media router merged (as
+/// `main.rs` assembles them), so media-download access control can be exercised.
+pub async fn server_with_media() -> TestServer {
+    let pool = memory_pool().await.expect("pool");
+    let renderer: Arc<dyn MarkdownRenderer> = Arc::new(PulldownSyntectRenderer::new());
+    let cms_service = service_from_pool(pool.clone(), renderer.clone());
+    let guard_service = Arc::new(service_from_pool(pool.clone(), renderer.clone()));
+    let dir = std::env::temp_dir().join(format!("colophon-media-test-{}", uuid::Uuid::now_v7()));
+    let storage = Arc::new(MediaStorage::new(dir, pool.clone()));
+    let media_router = MediaServiceBuilder::new(MediaServiceImpl::new(storage))
+        .auth_provider(make_auth())
+        .build()
+        .layer(axum::middleware::from_fn_with_state(
+            MediaGuardState {
+                service: guard_service,
+                auth: Arc::new(make_auth()),
+            },
+            media_acl_guard,
+        ));
+    let app = build_router(cms_service, make_auth()).merge(media_router);
+    TestServer::new(app).expect("server")
 }

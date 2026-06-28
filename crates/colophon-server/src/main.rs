@@ -42,11 +42,14 @@ async fn main() -> Result<()> {
     }
     let media_storage = Arc::new(MediaStorage::new(cfg.uploads_dir.clone(), pool.clone()));
     let service = colophon_server::service_from_pool(pool.clone(), renderer.clone());
-    // A second service instance (same pool) for the MCP tools.
+    // A shared service instance (same pool) for the MCP tools + the media guard.
     let mcp_service = Arc::new(colophon_server::service_from_pool(
         pool.clone(),
         renderer.clone(),
     ));
+    // Backfill/heal the media-reference table from existing content, so the
+    // download guard can derive each blob's access from the content using it.
+    mcp_service.reconcile_media_references().await?;
 
     // The dev bearer token is a static god-mode credential — refuse to honor it
     // outside development, even if it's left set in the environment.
@@ -138,10 +141,19 @@ async fn main() -> Result<()> {
 
     let mut app = colophon_server::build_router(service, make_auth());
 
-    // Media upload/download (admin upload, public ranged download).
+    // Media upload/download. Upload is admin-gated by the macro; download is
+    // ACL-guarded (cookie or bearer) so a restricted post's images are protected
+    // — a blob is served only to a caller some referencing content admits.
     let media_router = colophon_api::MediaServiceBuilder::new(MediaServiceImpl::new(media_storage))
         .auth_provider(make_auth())
-        .build();
+        .build()
+        .layer(axum::middleware::from_fn_with_state(
+            colophon_server::media::MediaGuardState {
+                service: mcp_service.clone(),
+                auth: Arc::new(make_auth()),
+            },
+            colophon_server::media::media_acl_guard,
+        ));
     app = app.merge(media_router);
 
     // Authenticated MCP server at /mcp (Bearer content:write). Built before the
@@ -182,6 +194,9 @@ async fn main() -> Result<()> {
         github: github_opt,
         dev_token: dev_api_token.clone(),
         oauth: oauth_state,
+        // `__Host-`/`Secure` cookie in production; plain over http in dev.
+        cookie_secure: !cfg.is_dev(),
+        session_ttl_secs: cfg.jwt_ttl_hours * 3600,
     }));
 
     // Serve the built SPA; /api/* and /auth/* take precedence (merged above).

@@ -11,6 +11,7 @@ pub mod github;
 pub mod markdown;
 pub mod mcp;
 pub mod media;
+pub mod media_refs;
 pub mod oauth;
 pub mod permissions;
 pub mod profile_repo;
@@ -31,6 +32,7 @@ use ras_auth_core::AuthProvider;
 use sqlx::sqlite::SqlitePool;
 
 use crate::markdown::MarkdownRenderer;
+use crate::media_refs::SqliteMediaReferenceRepository;
 use crate::profile_repo::SqliteProfileRepository;
 use crate::projects_repo::SqliteProjectRepository;
 use crate::service::CmsServiceImpl;
@@ -45,8 +47,9 @@ pub fn service_from_pool(pool: SqlitePool, renderer: Arc<dyn MarkdownRenderer>) 
         Arc::new(SqliteVideoRepository::new(pool.clone())),
         Arc::new(SqliteProjectRepository::new(pool.clone())),
         Arc::new(SqliteProfileRepository::new(pool.clone())),
-        Arc::new(SqliteSiteSettingsRepository::new(pool)),
+        Arc::new(SqliteSiteSettingsRepository::new(pool.clone())),
         renderer,
+        Arc::new(SqliteMediaReferenceRepository::new(pool)),
     )
 }
 

@@ -152,7 +152,7 @@ fn denied_view(app: Arc<App>) -> Dom {
             .style("width", "fit-content")
             .style("margin-top", "2rem")
             .text("Sign out")
-            .event(clone!(app => move |_: events::Click| app.clear_token()))
+            .event(clone!(app => move |_: events::Click| app.logout()))
         }),
     ])
 }
@@ -171,7 +171,7 @@ fn top_bar(app: Arc<App>) -> Dom {
             .style("background", "transparent")
             .style("margin-left", "auto")
             .text("Log out")
-            .event(clone!(app => move |_: events::Click| app.clear_token()))
+            .event(clone!(app => move |_: events::Click| app.logout()))
         }))
     })
 }

@@ -28,6 +28,7 @@ use crate::access::{
     PrincipalResolver,
 };
 use crate::markdown::MarkdownRenderer;
+use crate::media_refs::MediaReferenceRepository;
 use crate::query::compile;
 use crate::repo::{
     ContentRepository, HasAcl, ListFilter, ProfileRepository, Publishable, RepoError,
@@ -44,11 +45,13 @@ pub struct CmsServiceImpl {
     profile: Arc<dyn ProfileRepository>,
     site: Arc<dyn SiteSettingsRepository>,
     renderer: Arc<dyn MarkdownRenderer>,
+    media_refs: Arc<dyn MediaReferenceRepository>,
     authorizer: Arc<dyn Authorizer>,
     resolver: Arc<dyn PrincipalResolver>,
 }
 
 impl CmsServiceImpl {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         posts: Arc<dyn ContentRepository<Post>>,
         videos: Arc<dyn ContentRepository<Video>>,
@@ -56,6 +59,7 @@ impl CmsServiceImpl {
         profile: Arc<dyn ProfileRepository>,
         site: Arc<dyn SiteSettingsRepository>,
         renderer: Arc<dyn MarkdownRenderer>,
+        media_refs: Arc<dyn MediaReferenceRepository>,
     ) -> Self {
         Self {
             posts,
@@ -64,6 +68,7 @@ impl CmsServiceImpl {
             profile,
             site,
             renderer,
+            media_refs,
             authorizer: Arc::new(DefaultAuthorizer),
             resolver: Arc::new(DefaultPrincipalResolver),
         }
@@ -147,6 +152,123 @@ impl CmsServiceImpl {
             }
         };
         Ok(RestResponse::ok(QueryResponse { items, total }))
+    }
+
+    // ---- media reference tracking (for the download guard) ----
+
+    async fn sync_post_media(&self, post: &Post) {
+        let ids = media_ids(post.cover_image_id.as_deref(), &[], &post.body_markdown);
+        if let Err(e) = self.media_refs.set_references("post", &post.id, &ids).await {
+            tracing::warn!(error = %e, "failed to sync post media references");
+        }
+    }
+
+    async fn sync_video_media(&self, video: &Video) {
+        let ids = media_ids(None, &[], &video.description_markdown);
+        if let Err(e) = self.media_refs.set_references("video", &video.id, &ids).await {
+            tracing::warn!(error = %e, "failed to sync video media references");
+        }
+    }
+
+    async fn sync_project_media(&self, project: &Project) {
+        let ids = media_ids(
+            project.cover_image_id.as_deref(),
+            &project.screenshot_ids,
+            &project.body_markdown,
+        );
+        if let Err(e) = self
+            .media_refs
+            .set_references("project", &project.id, &ids)
+            .await
+        {
+            tracing::warn!(error = %e, "failed to sync project media references");
+        }
+    }
+
+    async fn clear_media(&self, content_id: &str) {
+        if let Err(e) = self.media_refs.clear_references(content_id).await {
+            tracing::warn!(error = %e, "failed to clear media references");
+        }
+    }
+
+    /// Whether a principal may download a media blob: admins always; otherwise iff
+    /// some referencing content's **live** ACL admits them. No referrer ⇒ denied.
+    pub async fn media_allows_read(&self, file_id: &str, principal: &Principal) -> bool {
+        if principal.is_admin {
+            return true;
+        }
+        let referrers = match self.media_refs.referrers(file_id).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "media referrers lookup failed");
+                return false;
+            }
+        };
+        for (content_type, id) in referrers {
+            let acl = match content_type.as_str() {
+                "post" => self.posts.get_by_id(&id).await.ok().flatten().map(|p| p.acl),
+                "video" => self.videos.get_by_id(&id).await.ok().flatten().map(|v| v.acl),
+                "project" => self
+                    .projects
+                    .get_by_id(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|p| p.acl),
+                _ => None,
+            };
+            if let Some(acl) = acl
+                && self.authorizer.authorize(principal, &acl, Action::Read)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Resolve a principal from an authenticated user (for the media guard).
+    pub fn principal_of(&self, user: &AuthenticatedUser) -> Principal {
+        self.resolver.resolve(user)
+    }
+
+    /// Rebuild the media-reference table from all content (startup backfill +
+    /// drift heal). Cheap at single-author scale.
+    pub async fn reconcile_media_references(&self) -> anyhow::Result<()> {
+        self.media_refs.clear_all().await?;
+        let mut page = 1;
+        loop {
+            let (items, total) = self.posts.list(&reconcile_filter(page)).await?;
+            for p in &items {
+                self.sync_post_media(p).await;
+            }
+            if items.is_empty() || (page as u64) * 100 >= total {
+                break;
+            }
+            page += 1;
+        }
+        let mut page = 1;
+        loop {
+            let (items, total) = self.videos.list(&reconcile_filter(page)).await?;
+            for v in &items {
+                self.sync_video_media(v).await;
+            }
+            if items.is_empty() || (page as u64) * 100 >= total {
+                break;
+            }
+            page += 1;
+        }
+        let mut page = 1;
+        loop {
+            let (items, total) = self.projects.list(&reconcile_filter(page)).await?;
+            for p in &items {
+                self.sync_project_media(p).await;
+            }
+            if items.is_empty() || (page as u64) * 100 >= total {
+                break;
+            }
+            page += 1;
+        }
+        Ok(())
     }
 }
 
@@ -337,6 +459,43 @@ fn project_rows<T: serde::Serialize>(
             Ok(value)
         })
         .collect()
+}
+
+/// The media ids a content item references: its cover image, any extra ids
+/// (project screenshots), and ids embedded in the markdown body
+/// (`/api/media/download/<id>`).
+fn media_ids(cover: Option<&str>, extra: &[String], markdown: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(c) = cover.filter(|c| !c.trim().is_empty()) {
+        ids.push(c.to_string());
+    }
+    ids.extend(extra.iter().filter(|e| !e.trim().is_empty()).cloned());
+    const PREFIX: &str = "/api/media/download/";
+    let mut rest = markdown;
+    while let Some(i) = rest.find(PREFIX) {
+        let after = &rest[i + PREFIX.len()..];
+        let id: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        rest = &after[id.len()..];
+        if !id.is_empty() {
+            ids.push(id);
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+fn reconcile_filter(page: u32) -> ListFilter {
+    ListFilter {
+        status: StatusFilter::All,
+        tag: None,
+        page,
+        per_page: 100,
+        access: AccessPredicate::AllowAll,
+    }
 }
 
 impl CmsServiceImpl {
@@ -572,6 +731,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             updated_at: now,
         };
         self.posts.create(&post).await.map_err(map_repo_err)?;
+        self.sync_post_media(&post).await;
         Ok(RestResponse::created(post))
     }
 
@@ -613,6 +773,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         post.updated_at = now_rfc3339();
 
         self.posts.update(&post).await.map_err(map_repo_err)?;
+        self.sync_post_media(&post).await;
         Ok(RestResponse::ok(post))
     }
 
@@ -622,14 +783,16 @@ impl CmsServiceTrait for CmsServiceImpl {
         id: String,
     ) -> RestResult<()> {
         let principal = self.resolver.resolve(user);
-        delete_or_404(
+        let result = delete_or_404(
             self.posts.as_ref(),
             &id,
             "post",
             self.authorizer.as_ref(),
             &principal,
         )
-        .await
+        .await?;
+        self.clear_media(&id).await;
+        Ok(result)
     }
 
     async fn post_admin_posts_by_id_publish(
@@ -756,6 +919,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             updated_at: now,
         };
         self.videos.create(&video).await.map_err(map_repo_err)?;
+        self.sync_video_media(&video).await;
         Ok(RestResponse::created(video))
     }
 
@@ -797,6 +961,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         }
         video.updated_at = now_rfc3339();
         self.videos.update(&video).await.map_err(map_repo_err)?;
+        self.sync_video_media(&video).await;
         Ok(RestResponse::ok(video))
     }
 
@@ -806,14 +971,16 @@ impl CmsServiceTrait for CmsServiceImpl {
         id: String,
     ) -> RestResult<()> {
         let principal = self.resolver.resolve(user);
-        delete_or_404(
+        let result = delete_or_404(
             self.videos.as_ref(),
             &id,
             "video",
             self.authorizer.as_ref(),
             &principal,
         )
-        .await
+        .await?;
+        self.clear_media(&id).await;
+        Ok(result)
     }
 
     async fn post_admin_videos_by_id_publish(
@@ -943,6 +1110,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             updated_at: now,
         };
         self.projects.create(&project).await.map_err(map_repo_err)?;
+        self.sync_project_media(&project).await;
         Ok(RestResponse::created(project))
     }
 
@@ -987,6 +1155,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         }
         project.updated_at = now_rfc3339();
         self.projects.update(&project).await.map_err(map_repo_err)?;
+        self.sync_project_media(&project).await;
         Ok(RestResponse::ok(project))
     }
 
@@ -996,14 +1165,16 @@ impl CmsServiceTrait for CmsServiceImpl {
         id: String,
     ) -> RestResult<()> {
         let principal = self.resolver.resolve(user);
-        delete_or_404(
+        let result = delete_or_404(
             self.projects.as_ref(),
             &id,
             "project",
             self.authorizer.as_ref(),
             &principal,
         )
-        .await
+        .await?;
+        self.clear_media(&id).await;
+        Ok(result)
     }
 
     async fn post_admin_projects_by_id_publish(

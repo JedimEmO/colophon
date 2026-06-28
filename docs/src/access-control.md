@@ -89,8 +89,24 @@ let service = service_from_pool(pool, renderer)
 Both build on the [rust-api-stack](https://github.com/JedimEmO/rust-api-stack) auth
 traits — see [Authentication](./authentication.md) for plugging in identity itself.
 
-## Known limitation
+## Media
 
-Media blobs are **not** ACL-gated: `/api/media/download/{id}` is public, so a cover
-image or screenshot attached to a restricted post is reachable by anyone who knows its
-id. Don't put secrets in images of restricted content.
+Uploaded images are access-controlled too, derived from the content that uses them.
+colophon tracks which content references each blob — its `cover_image_id`,
+`screenshot_ids`, and any `/api/media/download/<id>` embedded in the markdown body —
+and the download route (`/api/media/download/{id}`) serves a blob only to a caller
+that *some referencing content's ACL admits*. Admins bypass; a blob no content
+references is admin-only (**fail closed**).
+
+The referrer's ACL is read **live** at download time, so restricting a post instantly
+restricts its images — nothing is cached to go stale.
+
+Because `<img>` tags can't send bearer tokens, authentication for media uses a
+**session cookie** (httpOnly, `SameSite=Lax`, `Secure` + `__Host-` in production) set
+at login and cleared at logout. So a member's browser loads a restricted post's images
+automatically, while anonymous visitors get a `404`.
+
+> The cookie carries the session and is `SameSite=Lax`, so it's only sent on
+> same-site requests; media downloads are GET (a safe method), so there's no CSRF
+> concern. A one-time startup reconcile backfills references from existing content, so
+> images on an upgraded site keep working.
