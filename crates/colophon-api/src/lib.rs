@@ -747,6 +747,31 @@ file_service!({
     ]
 });
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_without_acl_defaults_to_public_read() {
+        // An older backup / payload has no `acl` field — it must restore as public.
+        let json = r#"{
+            "id":"1","slug":"s","title":"t","excerpt":null,"body_markdown":"",
+            "body_html":"","tags":[],"cover_image_id":null,"published":true,
+            "published_at":null,"created_at":"","updated_at":""
+        }"#;
+        let post: Post = serde_json::from_str(json).unwrap();
+        assert_eq!(post.acl, Acl::default());
+        assert!(post.acl.read.contains(&Grant::Public));
+    }
+
+    #[test]
+    fn grant_token_roundtrips() {
+        for token in ["public", "aud:premium", "role:editor", "user:42"] {
+            assert_eq!(Grant::from_token(token).as_token(), token);
+        }
+    }
+}
+
 rest_service!({
     service_name: CmsService,
     base_path: "/api/v1",

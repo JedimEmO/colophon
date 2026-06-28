@@ -131,3 +131,77 @@ async fn injection_value_is_bound() {
         3
     );
 }
+
+#[tokio::test]
+async fn dispatches_per_content_type() {
+    let s = server().await;
+    s.post("/api/v1/admin/videos")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Talk", "youtube_id": "y", "description_markdown": "", "tags": ["rust"], "publish": true }))
+        .await
+        .assert_status(StatusCode::CREATED);
+    s.post("/api/v1/admin/projects")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "name": "Engine", "body_markdown": "", "tech_stack": ["wasm"], "screenshot_ids": [], "featured": false, "publish": true }))
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // Videos: `tags` is a real column.
+    let v = query(&s, None, json!({ "content_type": "video",
+        "filter": { "contains": { "field": "tags", "value": { "kind": "str", "value": "rust" } } } })).await;
+    assert_eq!(v.total, 1);
+    // Projects: `tags` resolves to the `tech_stack` column...
+    let p = query(&s, None, json!({ "content_type": "project",
+        "filter": { "contains": { "field": "tags", "value": { "kind": "str", "value": "wasm" } } } })).await;
+    assert_eq!(p.total, 1);
+    // ...and `title` resolves to the `name` column.
+    let p2 = query(&s, None, json!({ "content_type": "project",
+        "filter": { "compare": { "field": "title", "op": "eq", "value": { "kind": "str", "value": "Engine" } } } })).await;
+    assert_eq!(p2.total, 1);
+}
+
+#[tokio::test]
+async fn filter_operators() {
+    let s = server().await;
+    seed(&s).await; // rust-tips (public), premium (restricted), draft (public, unpublished)
+
+    // In
+    let in_q = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "in": { "field": "slug", "values": [
+            { "kind": "str", "value": "rust-tips" }, { "kind": "str", "value": "premium" } ] } } })).await;
+    assert_eq!(in_q.total, 2);
+    // Or
+    let or_q = query(&s, Some(ADMIN), json!({ "content_type": "post", "filter": { "or": [
+        { "compare": { "field": "slug", "op": "eq", "value": { "kind": "str", "value": "rust-tips" } } },
+        { "compare": { "field": "slug", "op": "eq", "value": { "kind": "str", "value": "draft" } } } ] } })).await;
+    assert_eq!(or_q.total, 2);
+    // Not published — the draft
+    let not_q = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "not": { "compare": { "field": "published", "op": "eq", "value": { "kind": "bool", "value": true } } } } })).await;
+    assert_eq!(not_q.total, 1);
+    // IsNull published_at — only the draft has no publish date
+    let null_q = query(&s, Some(ADMIN), json!({ "content_type": "post",
+        "filter": { "is_null": { "field": "published_at" } } })).await;
+    assert_eq!(null_q.total, 1);
+}
+
+#[tokio::test]
+async fn limits_reject_abuse() {
+    let s = server().await;
+    // `in` list longer than the cap (100) → 400
+    let big: Vec<_> = (0..120)
+        .map(|i| json!({ "kind": "str", "value": format!("s{i}") }))
+        .collect();
+    s.post("/api/v1/query")
+        .json(&json!({ "content_type": "post", "filter": { "in": { "field": "slug", "values": big } } }))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    // too many order keys (cap 4) → 400
+    let orders: Vec<_> = (0..6)
+        .map(|_| json!({ "field": "slug", "direction": "asc" }))
+        .collect();
+    s.post("/api/v1/query")
+        .json(&json!({ "content_type": "post", "order": orders }))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+}

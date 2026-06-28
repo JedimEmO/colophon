@@ -4,7 +4,7 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum_test::TestServer;
 use axum_test::multipart::{MultipartForm, Part};
 use colophon_api::{Post, UploadResponse};
@@ -120,4 +120,70 @@ async fn acl_change_regates_image_live() {
         .assert_status_ok();
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
     assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn deleting_content_orphans_its_media() {
+    let s = server_with_media().await;
+    let img = upload(&s).await;
+    let post: Post = s
+        .post("/api/v1/admin/posts")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Has Image", "body_markdown": "x", "tags": [], "publish": true, "cover_image_id": img,
+            "acl": { "read": ["aud:premium"], "write": ["role:editor"] } }))
+        .await
+        .json();
+    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+
+    // Deleting the only referrer orphans the blob ⇒ admin-only again.
+    s.delete(&format!("/api/v1/admin/posts/{}", post.id))
+        .authorization_bearer(ADMIN)
+        .await
+        .assert_status_ok();
+    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::NOT_FOUND);
+    assert_eq!(download_status(&s, Some(ADMIN), &img).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn image_shared_by_public_and_restricted_is_public() {
+    let s = server_with_media().await;
+    let img = upload(&s).await;
+    // Same blob referenced by a restricted post AND a public post.
+    s.post("/api/v1/admin/posts")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Restricted", "body_markdown": "x", "tags": [], "publish": true, "cover_image_id": img,
+            "acl": { "read": ["aud:premium"], "write": ["role:editor"] } }))
+        .await
+        .assert_status(StatusCode::CREATED);
+    s.post("/api/v1/admin/posts")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Public Too", "body_markdown": "x", "tags": [], "publish": true, "cover_image_id": img }))
+        .await
+        .assert_status(StatusCode::CREATED);
+    // The public referrer admits everyone.
+    assert_eq!(download_status(&s, None, &img).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn session_cookie_carries_member_identity() {
+    let s = server_with_media().await;
+    let img = upload(&s).await;
+    s.post("/api/v1/admin/posts")
+        .authorization_bearer(ADMIN)
+        .json(&json!({ "title": "Members", "body_markdown": "x", "tags": [], "publish": true, "cover_image_id": img,
+            "acl": { "read": ["aud:premium"], "write": ["role:editor"] } }))
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    // The member's token in the session cookie (the `<img>` path) grants access.
+    let resp = s
+        .get(&format!("/api/media/download/{img}"))
+        .add_header(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("colophon_session={MEMBER}")).unwrap(),
+        )
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::OK);
+    // No cookie ⇒ blocked.
+    assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
 }
