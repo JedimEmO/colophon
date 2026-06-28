@@ -1,0 +1,43 @@
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  playwright:
+    name: Playwright (example app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Build example frontend (release) + server
+        run: |
+          (cd web/example && trunk build --release)
+          cargo build -p colophon-server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install e2e deps + chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run Playwright
+        working-directory: e2e
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docs-screenshots
+          path: docs/src/images/*.png

@@ -1,0 +1,16 @@
+[book]
+title = "colophon"
+description = "A small, fast, full-Rust CMS."
+authors = ["Mathias Myrland"]
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+no-section-label = true
+git-repository-url = "https://github.com/JedimEmO/colophon"
+
+[output.html.fold]
+enable = true
+level = 1
