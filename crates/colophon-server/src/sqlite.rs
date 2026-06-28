@@ -4,10 +4,12 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use colophon_api::Post;
+use colophon_api::{Acl, Post};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 
+use crate::access::AccessPredicate;
+use crate::query::{CompiledQuery, push_order, push_where};
 use crate::repo::{ContentRepository, ListFilter, RepoError, StatusFilter, Visibility};
 
 /// Run the embedded migrations against a pool.
@@ -79,6 +81,7 @@ struct PostRow {
     published_at: Option<String>,
     created_at: String,
     updated_at: String,
+    acl: String,
 }
 
 impl PostRow {
@@ -96,8 +99,14 @@ impl PostRow {
             published_at: self.published_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            acl: parse_acl(&self.acl),
         })
     }
+}
+
+/// Parse a stored ACL JSON blob; empty/invalid text defaults to public-read.
+pub(crate) fn parse_acl(s: &str) -> Acl {
+    serde_json::from_str(s).unwrap_or_default()
 }
 
 pub(crate) fn status_clause(status: StatusFilter) -> &'static str {
@@ -118,6 +127,8 @@ pub(crate) fn push_list_filters(
     status: StatusFilter,
     tag_column: &str,
     tag: &Option<String>,
+    acl_column: &str,
+    access: &AccessPredicate,
 ) {
     qb.push(status_clause(status));
     if let Some(tag) = tag {
@@ -127,6 +138,8 @@ pub(crate) fn push_list_filters(
         qb.push_bind(tag.clone());
         qb.push(")");
     }
+    qb.push(" AND ");
+    access.push_sql(qb, acl_column);
 }
 
 /// Clamp + offset for a list query, shared by every content repository.
@@ -158,11 +171,25 @@ impl ContentRepository<Post> for SqlitePostRepository {
         let (per_page, offset) = page_bounds(filter);
 
         let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM posts WHERE 1=1");
-        push_list_filters(&mut count, filter.status, "posts.tags", &filter.tag);
+        push_list_filters(
+            &mut count,
+            filter.status,
+            "posts.tags",
+            &filter.tag,
+            "posts.acl",
+            &filter.access,
+        );
         let total: i64 = count.build_query_scalar().fetch_one(&self.pool).await?;
 
         let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM posts WHERE 1=1");
-        push_list_filters(&mut query, filter.status, "posts.tags", &filter.tag);
+        push_list_filters(
+            &mut query,
+            filter.status,
+            "posts.tags",
+            &filter.tag,
+            "posts.acl",
+            &filter.access,
+        );
         query.push(" ORDER BY COALESCE(published_at, created_at) DESC LIMIT ");
         query.push_bind(per_page);
         query.push(" OFFSET ");
@@ -205,11 +232,12 @@ impl ContentRepository<Post> for SqlitePostRepository {
 
     async fn create(&self, post: &Post) -> Result<(), RepoError> {
         let tags = serde_json::to_string(&post.tags)?;
+        let acl = serde_json::to_string(&post.acl)?;
         let result = sqlx::query(
             "INSERT INTO posts \
              (id, slug, title, excerpt, body_markdown, body_html, tags, cover_image_id, \
-              published, published_at, created_at, updated_at) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+              published, published_at, created_at, updated_at, acl) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(&post.id)
         .bind(&post.slug)
@@ -223,6 +251,7 @@ impl ContentRepository<Post> for SqlitePostRepository {
         .bind(&post.published_at)
         .bind(&post.created_at)
         .bind(&post.updated_at)
+        .bind(&acl)
         .execute(&self.pool)
         .await;
 
@@ -235,10 +264,11 @@ impl ContentRepository<Post> for SqlitePostRepository {
 
     async fn update(&self, post: &Post) -> Result<(), RepoError> {
         let tags = serde_json::to_string(&post.tags)?;
+        let acl = serde_json::to_string(&post.acl)?;
         let result = sqlx::query(
             "UPDATE posts SET \
              slug = ?, title = ?, excerpt = ?, body_markdown = ?, body_html = ?, tags = ?, \
-             cover_image_id = ?, published = ?, published_at = ?, updated_at = ? \
+             cover_image_id = ?, published = ?, published_at = ?, updated_at = ?, acl = ? \
              WHERE id = ?",
         )
         .bind(&post.slug)
@@ -251,6 +281,7 @@ impl ContentRepository<Post> for SqlitePostRepository {
         .bind(post.published)
         .bind(&post.published_at)
         .bind(&post.updated_at)
+        .bind(&acl)
         .bind(&post.id)
         .execute(&self.pool)
         .await;
@@ -268,5 +299,33 @@ impl ContentRepository<Post> for SqlitePostRepository {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn query(
+        &self,
+        spec: &CompiledQuery,
+        access: &AccessPredicate,
+    ) -> Result<(Vec<Post>, u64), RepoError> {
+        let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM posts WHERE ");
+        push_where(&mut count, spec, access, "posts.acl");
+        let total: i64 = count.build_query_scalar().fetch_one(&self.pool).await?;
+
+        let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM posts WHERE ");
+        push_where(&mut query, spec, access, "posts.acl");
+        push_order(&mut query, spec, "COALESCE(published_at, created_at) DESC");
+        query.push(" LIMIT ");
+        query.push_bind(spec.limit);
+        query.push(" OFFSET ");
+        query.push_bind(spec.offset);
+
+        let rows: Vec<PostRow> = query
+            .build_query_as::<PostRow>()
+            .fetch_all(&self.pool)
+            .await?;
+        let posts = rows
+            .into_iter()
+            .map(PostRow::into_post)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((posts, total as u64))
     }
 }

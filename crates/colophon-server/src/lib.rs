@@ -2,6 +2,7 @@
 //! integration tests can construct the real Axum app with a test auth provider
 //! and an in-memory database.
 
+pub mod access;
 pub mod auth;
 pub mod auth_routes;
 pub mod backup;
@@ -14,6 +15,7 @@ pub mod oauth;
 pub mod permissions;
 pub mod profile_repo;
 pub mod projects_repo;
+pub mod query;
 pub mod repo;
 pub mod seed;
 pub mod service;
@@ -49,6 +51,20 @@ pub fn service_from_pool(pool: SqlitePool, renderer: Arc<dyn MarkdownRenderer>) 
 }
 
 /// Build the Axum router for the CMS service with the given auth provider.
-pub fn build_router<A: AuthProvider>(service: CmsServiceImpl, auth: A) -> Router {
-    CmsServiceBuilder::new(service).auth_provider(auth).build()
+///
+/// Layers the optional-principal middleware: it authenticates the bearer *if
+/// present* (never rejecting) and scopes the resolved principal as a task-local,
+/// so the `UNAUTHORIZED` read/query handlers can apply per-document access
+/// control. The principal resolver matches the service's (overridable) one.
+pub fn build_router<A: AuthProvider + Clone + 'static>(service: CmsServiceImpl, auth: A) -> Router {
+    let resolver = service.principal_resolver();
+    let auth_arc: Arc<dyn AuthProvider> = Arc::new(auth.clone());
+    let router = CmsServiceBuilder::new(service).auth_provider(auth).build();
+    router.layer(axum::middleware::from_fn_with_state(
+        crate::access::PrincipalState {
+            auth: auth_arc,
+            resolver,
+        },
+        crate::access::optional_principal_mw,
+    ))
 }

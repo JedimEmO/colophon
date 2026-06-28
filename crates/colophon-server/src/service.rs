@@ -17,12 +17,20 @@ use colophon_api::{
     UpdateProfileRequest, UpdateProjectRequest, UpdateSiteSettingsRequest, UpdateVideoRequest,
     Video, VideoListResponse, VideoSummary,
 };
+use colophon_api::{
+    CompareOp, ContentType, Filter, Query, QueryField, QueryResponse, ScalarValue,
+};
 use ras_auth_core::AuthenticatedUser;
 use ras_rest_core::{RestError, RestResponse, RestResult};
 
+use crate::access::{
+    AccessPredicate, Action, Authorizer, DefaultAuthorizer, DefaultPrincipalResolver, Principal,
+    PrincipalResolver,
+};
 use crate::markdown::MarkdownRenderer;
+use crate::query::compile;
 use crate::repo::{
-    ContentRepository, ListFilter, ProfileRepository, Publishable, RepoError,
+    ContentRepository, HasAcl, ListFilter, ProfileRepository, Publishable, RepoError,
     SiteSettingsRepository, StatusFilter, Visibility,
 };
 
@@ -36,6 +44,8 @@ pub struct CmsServiceImpl {
     profile: Arc<dyn ProfileRepository>,
     site: Arc<dyn SiteSettingsRepository>,
     renderer: Arc<dyn MarkdownRenderer>,
+    authorizer: Arc<dyn Authorizer>,
+    resolver: Arc<dyn PrincipalResolver>,
 }
 
 impl CmsServiceImpl {
@@ -54,7 +64,89 @@ impl CmsServiceImpl {
             profile,
             site,
             renderer,
+            authorizer: Arc::new(DefaultAuthorizer),
+            resolver: Arc::new(DefaultPrincipalResolver),
         }
+    }
+
+    /// Replace the authorization policy (the `Authorizer` port).
+    pub fn with_authorizer(mut self, authorizer: Arc<dyn Authorizer>) -> Self {
+        self.authorizer = authorizer;
+        self
+    }
+
+    /// Replace the identity→principal mapping (the `PrincipalResolver` port).
+    pub fn with_principal_resolver(mut self, resolver: Arc<dyn PrincipalResolver>) -> Self {
+        self.resolver = resolver;
+        self
+    }
+
+    /// The principal resolver, so the router can build the optional-principal
+    /// middleware with the same policy.
+    pub fn principal_resolver(&self) -> Arc<dyn PrincipalResolver> {
+        self.resolver.clone()
+    }
+
+    /// Authorize a write-class action on a loaded item, or 403.
+    fn authorize_write<T: HasAcl>(
+        &self,
+        user: &AuthenticatedUser,
+        item: &T,
+        action: Action,
+    ) -> Result<(), RestError> {
+        let principal = self.resolver.resolve(user);
+        if self.authorizer.authorize(&principal, item.acl(), action) {
+            Ok(())
+        } else {
+            Err(RestError::forbidden("insufficient access to this item"))
+        }
+    }
+
+    /// Run a typed query with an explicit access predicate. Public callers pass
+    /// the current principal's read predicate; MCP/admin pass `AllowAll`.
+    pub async fn query_with(
+        &self,
+        mut query: Query,
+        access: AccessPredicate,
+        published_only: bool,
+    ) -> RestResult<QueryResponse> {
+        // Draft floor: non-privileged callers see only published content. The
+        // access predicate gates audience/ACL, not publication state, so the
+        // query layer (unlike the list/slug paths) needs this added explicitly.
+        if published_only {
+            let floor = Filter::Compare {
+                field: QueryField::Published,
+                op: CompareOp::Eq,
+                value: ScalarValue::Bool(true),
+            };
+            query.filter = Some(match query.filter.take() {
+                Some(existing) => Filter::And(vec![floor, existing]),
+                None => floor,
+            });
+        }
+        let spec = compile(&query).map_err(|e| RestError::bad_request(e.to_string()))?;
+        let ct = query.content_type;
+        let projection = query.projection.as_deref();
+        let (items, total) = match ct {
+            ContentType::Post => {
+                let (docs, total) = self.posts.query(&spec, &access).await.map_err(map_repo_err)?;
+                (project_rows(&docs, "post", projection, ct)?, total)
+            }
+            ContentType::Video => {
+                let (docs, total) =
+                    self.videos.query(&spec, &access).await.map_err(map_repo_err)?;
+                (project_rows(&docs, "video", projection, ct)?, total)
+            }
+            ContentType::Project => {
+                let (docs, total) = self
+                    .projects
+                    .query(&spec, &access)
+                    .await
+                    .map_err(map_repo_err)?;
+                (project_rows(&docs, "project", projection, ct)?, total)
+            }
+        };
+        Ok(RestResponse::ok(QueryResponse { items, total }))
     }
 }
 
@@ -135,25 +227,38 @@ async fn load_or_404<T>(
         .ok_or_else(|| RestError::not_found(format!("{entity} not found")))
 }
 
-/// Generic publish/unpublish handler shared by all content types.
-async fn set_published<T: Publishable + Send>(
+/// Generic publish/unpublish handler shared by all content types. Authorizes the
+/// caller against the item's write ACL before mutating.
+async fn set_published<T: Publishable + HasAcl + Send>(
     repo: &dyn ContentRepository<T>,
     id: &str,
     entity: &str,
     published: bool,
+    authz: &dyn Authorizer,
+    principal: &Principal,
 ) -> RestResult<T> {
     let mut item = load_or_404(repo, id, entity).await?;
+    if !authz.authorize(principal, item.acl(), Action::Publish) {
+        return Err(RestError::forbidden("insufficient access to this item"));
+    }
     item.apply_published(published, &now_rfc3339());
     repo.update(&item).await.map_err(map_repo_err)?;
     Ok(RestResponse::ok(item))
 }
 
-/// Generic delete handler shared by all content types.
-async fn delete_or_404<T>(
+/// Generic delete handler shared by all content types. Loads the item first so
+/// the caller can be authorized against its write ACL.
+async fn delete_or_404<T: HasAcl>(
     repo: &dyn ContentRepository<T>,
     id: &str,
     entity: &str,
+    authz: &dyn Authorizer,
+    principal: &Principal,
 ) -> RestResult<()> {
+    let item = load_or_404(repo, id, entity).await?;
+    if !authz.authorize(principal, item.acl(), Action::Delete) {
+        return Err(RestError::forbidden("insufficient access to this item"));
+    }
     if repo.delete(id).await.map_err(map_repo_err)? {
         Ok(RestResponse::ok(()))
     } else {
@@ -164,6 +269,7 @@ async fn delete_or_404<T>(
 fn to_summary(post: Post) -> PostSummary {
     PostSummary {
         id: post.id,
+        acl: post.acl,
         slug: post.slug,
         title: post.title,
         excerpt: post.excerpt,
@@ -177,6 +283,7 @@ fn to_summary(post: Post) -> PostSummary {
 fn to_video_summary(v: Video) -> VideoSummary {
     VideoSummary {
         id: v.id,
+        acl: v.acl,
         slug: v.slug,
         title: v.title,
         youtube_id: v.youtube_id,
@@ -190,6 +297,7 @@ fn to_video_summary(v: Video) -> VideoSummary {
 fn to_project_summary(p: Project) -> ProjectSummary {
     ProjectSummary {
         id: p.id,
+        acl: p.acl,
         slug: p.slug,
         name: p.name,
         tagline: p.tagline,
@@ -203,13 +311,48 @@ fn to_project_summary(p: Project) -> ProjectSummary {
     }
 }
 
+/// Serialize query result docs to JSON, trim to the projected fields (if any),
+/// and tag each row with `_type`. Projection keys are the whitelisted columns.
+fn project_rows<T: serde::Serialize>(
+    docs: &[T],
+    type_name: &str,
+    projection: Option<&[QueryField]>,
+    ct: ContentType,
+) -> Result<Vec<serde_json::Value>, RestError> {
+    let keep: Option<std::collections::HashSet<&str>> = projection
+        .map(|fields| fields.iter().map(|f| crate::query::column_for(*f, ct)).collect());
+    docs.iter()
+        .map(|doc| {
+            let mut value = serde_json::to_value(doc)
+                .map_err(|_| RestError::internal_server_error("serialize error"))?;
+            if let serde_json::Value::Object(map) = &mut value {
+                if let Some(keep) = &keep {
+                    map.retain(|k, _| keep.contains(k.as_str()));
+                }
+                map.insert(
+                    "_type".to_string(),
+                    serde_json::Value::String(type_name.to_string()),
+                );
+            }
+            Ok(value)
+        })
+        .collect()
+}
+
 impl CmsServiceImpl {
+    /// The read-access predicate for the current (task-local) principal — public
+    /// list reads pass this; admin reads pass `AccessPredicate::AllowAll`.
+    fn read_access(&self) -> AccessPredicate {
+        self.authorizer.read_predicate(&Principal::current())
+    }
+
     async fn list_posts(
         &self,
         status: StatusFilter,
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
+        access: AccessPredicate,
     ) -> RestResult<PostListResponse> {
         let page = page.unwrap_or(1).max(1);
         let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).clamp(1, 100);
@@ -218,6 +361,7 @@ impl CmsServiceImpl {
             tag,
             page,
             per_page,
+            access,
         };
         let (posts, total) = self.posts.list(&filter).await.map_err(map_repo_err)?;
         Ok(RestResponse::ok(PostListResponse {
@@ -234,6 +378,7 @@ impl CmsServiceImpl {
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
+        access: AccessPredicate,
     ) -> RestResult<VideoListResponse> {
         let page = page.unwrap_or(1).max(1);
         let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).clamp(1, 100);
@@ -242,6 +387,7 @@ impl CmsServiceImpl {
             tag,
             page,
             per_page,
+            access,
         };
         let (videos, total) = self.videos.list(&filter).await.map_err(map_repo_err)?;
         Ok(RestResponse::ok(VideoListResponse {
@@ -258,6 +404,7 @@ impl CmsServiceImpl {
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
+        access: AccessPredicate,
     ) -> RestResult<ProjectListResponse> {
         let page = page.unwrap_or(1).max(1);
         let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).clamp(1, 100);
@@ -266,6 +413,7 @@ impl CmsServiceImpl {
             tag,
             page,
             per_page,
+            access,
         };
         let (projects, total) = self.projects.list(&filter).await.map_err(map_repo_err)?;
         Ok(RestResponse::ok(ProjectListResponse {
@@ -306,14 +454,27 @@ impl CmsServiceTrait for CmsServiceImpl {
         let login = field("login");
         let mut permissions: Vec<String> = user.permissions.iter().cloned().collect();
         permissions.sort();
+        let principal = self.resolver.resolve(user);
+        let mut roles: Vec<String> = principal.roles.iter().cloned().collect();
+        roles.sort();
+        let mut audiences: Vec<String> = principal.audiences.iter().cloned().collect();
+        audiences.sort();
         Ok(RestResponse::ok(MeResponse {
             subject: user.user_id.clone(),
+            roles,
+            audiences,
             display_name: field("name").or_else(|| login.clone()),
             avatar_url: field("avatar_url"),
             login,
-            is_admin: user.permissions.contains("content:write"),
+            is_admin: principal.is_admin,
             permissions,
         }))
+    }
+
+    async fn post_query(&self, body: Query) -> RestResult<QueryResponse> {
+        let principal = Principal::current();
+        let access = self.authorizer.read_predicate(&principal);
+        self.query_with(body, access, !principal.is_admin).await
     }
 
     // ---- public reads (published only) ----
@@ -324,7 +485,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<PostListResponse> {
-        self.list_posts(StatusFilter::Published, tag, page, per_page)
+        self.list_posts(StatusFilter::Published, tag, page, per_page, self.read_access())
             .await
     }
 
@@ -335,6 +496,12 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("post not found"))?;
+        if !self
+            .authorizer
+            .authorize(&Principal::current(), &post.acl, Action::Read)
+        {
+            return Err(RestError::not_found("post not found"));
+        }
         Ok(RestResponse::ok(post))
     }
 
@@ -347,8 +514,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<PostListResponse> {
-        self.list_posts(parse_status(status), None, page, per_page)
-            .await
+        self.list_posts(
+            parse_status(status),
+            None,
+            page,
+            per_page,
+            AccessPredicate::AllowAll,
+        )
+        .await
     }
 
     async fn get_admin_posts_by_id(
@@ -392,6 +565,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             body_markdown: request.body_markdown,
             tags: request.tags,
             cover_image_id: request.cover_image_id,
+            acl: request.acl.unwrap_or_default(),
             published: request.publish,
             published_at: request.publish.then(|| now.clone()),
             created_at: now.clone(),
@@ -403,7 +577,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn put_admin_posts_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
         request: UpdatePostRequest,
     ) -> RestResult<Post> {
@@ -413,6 +587,10 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("post not found"))?;
+        self.authorize_write(user, &post, Action::Write)?;
+        if let Some(acl) = request.acl {
+            post.acl = acl;
+        }
 
         if let Some(title) = request.title {
             post.title = title;
@@ -440,26 +618,52 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn delete_admin_posts_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<()> {
-        delete_or_404(self.posts.as_ref(), &id, "post").await
+        let principal = self.resolver.resolve(user);
+        delete_or_404(
+            self.posts.as_ref(),
+            &id,
+            "post",
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_posts_by_id_publish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Post> {
-        set_published(self.posts.as_ref(), &id, "post", true).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.posts.as_ref(),
+            &id,
+            "post",
+            true,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_posts_by_id_unpublish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Post> {
-        set_published(self.posts.as_ref(), &id, "post", false).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.posts.as_ref(),
+            &id,
+            "post",
+            false,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     // ===================== VIDEOS =====================
@@ -470,7 +674,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<VideoListResponse> {
-        self.list_videos(StatusFilter::Published, tag, page, per_page)
+        self.list_videos(StatusFilter::Published, tag, page, per_page, self.read_access())
             .await
     }
 
@@ -481,6 +685,12 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("video not found"))?;
+        if !self
+            .authorizer
+            .authorize(&Principal::current(), &video.acl, Action::Read)
+        {
+            return Err(RestError::not_found("video not found"));
+        }
         Ok(RestResponse::ok(video))
     }
 
@@ -491,8 +701,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<VideoListResponse> {
-        self.list_videos(parse_status(status), None, page, per_page)
-            .await
+        self.list_videos(
+            parse_status(status),
+            None,
+            page,
+            per_page,
+            AccessPredicate::AllowAll,
+        )
+        .await
     }
 
     async fn get_admin_videos_by_id(
@@ -533,6 +749,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             thumbnail_url: request.thumbnail_url,
             duration_seconds: request.duration_seconds,
             tags: request.tags,
+            acl: request.acl.unwrap_or_default(),
             published: request.publish,
             published_at: request.publish.then(|| now.clone()),
             created_at: now.clone(),
@@ -544,7 +761,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn put_admin_videos_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
         request: UpdateVideoRequest,
     ) -> RestResult<Video> {
@@ -554,6 +771,10 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("video not found"))?;
+        self.authorize_write(user, &video, Action::Write)?;
+        if let Some(acl) = request.acl {
+            video.acl = acl;
+        }
         if let Some(title) = request.title {
             video.title = title;
         }
@@ -581,26 +802,52 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn delete_admin_videos_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<()> {
-        delete_or_404(self.videos.as_ref(), &id, "video").await
+        let principal = self.resolver.resolve(user);
+        delete_or_404(
+            self.videos.as_ref(),
+            &id,
+            "video",
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_videos_by_id_publish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Video> {
-        set_published(self.videos.as_ref(), &id, "video", true).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.videos.as_ref(),
+            &id,
+            "video",
+            true,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_videos_by_id_unpublish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Video> {
-        set_published(self.videos.as_ref(), &id, "video", false).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.videos.as_ref(),
+            &id,
+            "video",
+            false,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     // ===================== PROJECTS =====================
@@ -611,7 +858,7 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<ProjectListResponse> {
-        self.list_projects(StatusFilter::Published, tag, page, per_page)
+        self.list_projects(StatusFilter::Published, tag, page, per_page, self.read_access())
             .await
     }
 
@@ -622,6 +869,12 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("project not found"))?;
+        if !self
+            .authorizer
+            .authorize(&Principal::current(), &project.acl, Action::Read)
+        {
+            return Err(RestError::not_found("project not found"));
+        }
         Ok(RestResponse::ok(project))
     }
 
@@ -632,8 +885,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<ProjectListResponse> {
-        self.list_projects(parse_status(status), None, page, per_page)
-            .await
+        self.list_projects(
+            parse_status(status),
+            None,
+            page,
+            per_page,
+            AccessPredicate::AllowAll,
+        )
+        .await
     }
 
     async fn get_admin_projects_by_id(
@@ -677,6 +936,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             screenshot_ids: request.screenshot_ids,
             tech_stack: request.tech_stack,
             featured: request.featured,
+            acl: request.acl.unwrap_or_default(),
             published: request.publish,
             published_at: request.publish.then(|| now.clone()),
             created_at: now.clone(),
@@ -688,7 +948,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn put_admin_projects_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
         request: UpdateProjectRequest,
     ) -> RestResult<Project> {
@@ -698,6 +958,10 @@ impl CmsServiceTrait for CmsServiceImpl {
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("project not found"))?;
+        self.authorize_write(user, &project, Action::Write)?;
+        if let Some(acl) = request.acl {
+            project.acl = acl;
+        }
         if let Some(name) = request.name {
             project.name = name;
         }
@@ -728,26 +992,52 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn delete_admin_projects_by_id(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<()> {
-        delete_or_404(self.projects.as_ref(), &id, "project").await
+        let principal = self.resolver.resolve(user);
+        delete_or_404(
+            self.projects.as_ref(),
+            &id,
+            "project",
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_projects_by_id_publish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Project> {
-        set_published(self.projects.as_ref(), &id, "project", true).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.projects.as_ref(),
+            &id,
+            "project",
+            true,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     async fn post_admin_projects_by_id_unpublish(
         &self,
-        _user: &AuthenticatedUser,
+        user: &AuthenticatedUser,
         id: String,
     ) -> RestResult<Project> {
-        set_published(self.projects.as_ref(), &id, "project", false).await
+        let principal = self.resolver.resolve(user);
+        set_published(
+            self.projects.as_ref(),
+            &id,
+            "project",
+            false,
+            self.authorizer.as_ref(),
+            &principal,
+        )
+        .await
     }
 
     // ===================== PROFILE =====================

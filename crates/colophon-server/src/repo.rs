@@ -10,6 +10,9 @@ use async_trait::async_trait;
 use colophon_api::{Post, Profile, Project, SiteSettings, Video};
 use thiserror::Error;
 
+use crate::access::AccessPredicate;
+use crate::query::CompiledQuery;
+
 #[derive(Debug, Error)]
 pub enum RepoError {
     #[error("database error: {0}")]
@@ -42,6 +45,8 @@ pub struct ListFilter {
     pub tag: Option<String>,
     pub page: u32,
     pub per_page: u32,
+    /// Per-document read access filter (anonymous ⇒ public-only; admin ⇒ all).
+    pub access: AccessPredicate,
 }
 
 /// A sluggable, paginated, publishable content type. One trait, three impls —
@@ -50,6 +55,13 @@ pub struct ListFilter {
 pub trait ContentRepository<T>: Send + Sync {
     /// Returns a page of items plus the total count of matching rows.
     async fn list(&self, filter: &ListFilter) -> Result<(Vec<T>, u64), RepoError>;
+    /// Run a compiled typed query, ANDing the access predicate into the `WHERE`.
+    /// Returns a page of items plus the total of matching (access-filtered) rows.
+    async fn query(
+        &self,
+        spec: &CompiledQuery,
+        access: &AccessPredicate,
+    ) -> Result<(Vec<T>, u64), RepoError>;
     async fn get_by_slug(&self, slug: &str, visibility: Visibility)
     -> Result<Option<T>, RepoError>;
     async fn get_by_id(&self, id: &str) -> Result<Option<T>, RepoError>;
@@ -97,3 +109,19 @@ macro_rules! impl_publishable {
 }
 
 impl_publishable!(Post, Video, Project);
+
+/// Access to a content item's ACL, so the generic publish/delete helpers can
+/// authorize a write without knowing the concrete type.
+pub trait HasAcl {
+    fn acl(&self) -> &colophon_api::Acl;
+}
+
+macro_rules! impl_has_acl {
+    ($($t:ty),+ $(,)?) => {$(
+        impl HasAcl for $t {
+            fn acl(&self) -> &colophon_api::Acl { &self.acl }
+        }
+    )+};
+}
+
+impl_has_acl!(Post, Video, Project);

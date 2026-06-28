@@ -25,8 +25,8 @@ use crate::auth::CmsAuthProvider;
 use crate::service::CmsServiceImpl;
 use colophon_api::{
     CmsServiceTrait, CreatePostRequest, CreateProjectRequest, CreateVideoRequest, MeResponse, Post,
-    PostListResponse, Profile, Project, ProjectListResponse, RenderRequest, RenderResponse,
-    SiteSettings, UpdatePostRequest, UpdateProfileRequest, UpdateProjectRequest,
+    PostListResponse, Profile, Project, ProjectListResponse, Query, QueryResponse, RenderRequest,
+    RenderResponse, SiteSettings, UpdatePostRequest, UpdateProfileRequest, UpdateProjectRequest,
     UpdateSiteSettingsRequest, UpdateVideoRequest, Video, VideoListResponse,
 };
 
@@ -416,6 +416,25 @@ impl CmsTools {
     ) -> Result<Json<MeResponse>, McpError> {
         let user = user_from(&ctx);
         let resp = self.service.get_me(&user).await.map_err(rest_to_mcp)?;
+        Ok(Json(resp.body))
+    }
+
+    #[tool(
+        description = "Run a typed query over a content collection. The query is a struct: \
+                       content_type (post|video|project) + optional filter (and/or/not, compare, \
+                       in, contains, is_defined/is_null, matches), order, slice, and projection. \
+                       Runs with admin scope (drafts + all audiences). Rows are JSON objects, each \
+                       tagged with `_type`."
+    )]
+    async fn query(
+        &self,
+        Parameters(q): Parameters<Query>,
+    ) -> Result<Json<QueryResponse>, McpError> {
+        let resp = self
+            .service
+            .query_with(q, crate::access::AccessPredicate::AllowAll, false)
+            .await
+            .map_err(rest_to_mcp)?;
         Ok(Json(resp.body))
     }
 }
