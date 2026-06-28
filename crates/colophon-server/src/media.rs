@@ -1,0 +1,261 @@
+//! Media uploads: disk-backed storage + the generated `MediaServiceTrait` impl
+//! (admin streaming upload, public ranged download).
+//!
+//! v1 scope notes: uploads are buffered fully in memory (bounded by the 10 MiB
+//! contract cap) rather than streamed to disk, and there is no orphan cleanup —
+//! deleting content does not remove media it referenced. Both are acceptable at
+//! single-author scale and are the obvious next iteration if media volume grows.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use colophon_api::{
+    MediaServiceDownloadByFileIdPath, MediaServiceFileError, MediaServiceTrait,
+    MediaServiceUploadPart, MediaServiceUploadPath, UploadResponse,
+};
+use ras_file_core::{DownloadResponse, FileRequestContext, JsonResponse, UploadSummary};
+use sqlx::sqlite::SqlitePool;
+use tracing::error;
+
+/// Detect a supported image from its leading bytes, returning the canonical
+/// content-type. The stored type is derived from the *bytes*, never trusted from
+/// the client's multipart declaration (defense-in-depth against type spoofing).
+fn detect_image_type(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if data.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// File extension for a (already validated) image content-type.
+fn ext_for(content_type: &str) -> &'static str {
+    match content_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "bin",
+    }
+}
+
+/// A media metadata row, used by the backup/restore archive.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct MediaRecord {
+    pub id: String,
+    pub original_name: String,
+    pub content_type: Option<String>,
+    pub size: i64,
+    pub stored_path: String,
+    pub uploaded_at: String,
+}
+
+pub struct MediaStorage {
+    dir: PathBuf,
+    pool: SqlitePool,
+}
+
+impl MediaStorage {
+    pub fn new(dir: impl Into<PathBuf>, pool: SqlitePool) -> Self {
+        Self {
+            dir: dir.into(),
+            pool,
+        }
+    }
+
+    /// Persist already-validated image bytes. `content_type` is the type
+    /// detected from the bytes (see [`detect_image_type`]), not the client claim.
+    async fn save(
+        &self,
+        data: Vec<u8>,
+        original_name: &str,
+        content_type: &str,
+    ) -> anyhow::Result<UploadResponse> {
+        let id = uuid::Uuid::now_v7().to_string();
+        let stored = format!("{id}.{}", ext_for(content_type));
+        tokio::fs::create_dir_all(&self.dir).await?;
+        tokio::fs::write(self.dir.join(&stored), &data).await?;
+        let size = data.len() as u64;
+        sqlx::query(
+            "INSERT INTO media (id, original_name, content_type, size, stored_path, uploaded_at) \
+             VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&id)
+        .bind(original_name)
+        .bind(content_type)
+        .bind(size as i64)
+        .bind(&stored)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        Ok(UploadResponse {
+            file_id: id,
+            file_name: original_name.to_string(),
+            size,
+        })
+    }
+
+    // ---- backup / restore ----
+
+    /// All media metadata rows (for backup).
+    pub async fn list_records(&self) -> anyhow::Result<Vec<MediaRecord>> {
+        let rows = sqlx::query_as::<_, MediaRecord>(
+            "SELECT id, original_name, content_type, size, stored_path, uploaded_at \
+             FROM media ORDER BY uploaded_at",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Read the stored blob bytes for a `stored_path`.
+    pub async fn read_stored(&self, stored_path: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(tokio::fs::read(self.dir.join(stored_path)).await?)
+    }
+
+    /// Delete all media rows (restore wipes before re-inserting).
+    pub async fn clear(&self) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM media").execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Re-create a media record and write its blob (used by restore).
+    pub async fn restore_record(&self, rec: &MediaRecord, bytes: &[u8]) -> anyhow::Result<()> {
+        tokio::fs::create_dir_all(&self.dir).await?;
+        tokio::fs::write(self.dir.join(&rec.stored_path), bytes).await?;
+        sqlx::query(
+            "INSERT INTO media (id, original_name, content_type, size, stored_path, uploaded_at) \
+             VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&rec.id)
+        .bind(&rec.original_name)
+        .bind(&rec.content_type)
+        .bind(rec.size)
+        .bind(&rec.stored_path)
+        .bind(&rec.uploaded_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get(&self, file_id: &str) -> anyhow::Result<Option<(Vec<u8>, Option<String>)>> {
+        let row: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT stored_path, content_type FROM media WHERE id = ?")
+                .bind(file_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        match row {
+            None => Ok(None),
+            Some((stored, content_type)) => {
+                let data = tokio::fs::read(self.dir.join(&stored)).await?;
+                Ok(Some((data, content_type)))
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct UploadState {
+    response: Option<UploadResponse>,
+}
+
+pub struct MediaServiceImpl {
+    storage: Arc<MediaStorage>,
+}
+
+impl MediaServiceImpl {
+    pub fn new(storage: Arc<MediaStorage>) -> Self {
+        Self { storage }
+    }
+}
+
+#[async_trait]
+impl MediaServiceTrait for MediaServiceImpl {
+    type UploadState = UploadState;
+
+    async fn upload_begin(
+        &self,
+        _ctx: &FileRequestContext<'_>,
+        _path: &MediaServiceUploadPath,
+    ) -> Result<Self::UploadState, MediaServiceFileError> {
+        Ok(UploadState::default())
+    }
+
+    async fn upload_part(
+        &self,
+        _ctx: &FileRequestContext<'_>,
+        _path: &MediaServiceUploadPath,
+        state: &mut Self::UploadState,
+        part: &mut MediaServiceUploadPart<'_>,
+    ) -> Result<(), MediaServiceFileError> {
+        match part {
+            MediaServiceUploadPart::File(file) => {
+                let name = file.file_name().unwrap_or("upload").to_string();
+                let mut data = Vec::new();
+                while let Some(chunk) = file.next_chunk().await? {
+                    data.extend_from_slice(&chunk);
+                }
+                // Validate by magic bytes, not the client-declared content type.
+                let Some(content_type) = detect_image_type(&data) else {
+                    return Err(MediaServiceFileError::BadRequest(
+                        "uploaded file is not a valid image (PNG, JPEG, WebP, or GIF)".to_string(),
+                    ));
+                };
+                let response = self
+                    .storage
+                    .save(data, &name, content_type)
+                    .await
+                    .map_err(|e| {
+                        error!(error = %e, "failed to store uploaded media");
+                        MediaServiceFileError::Internal
+                    })?;
+                state.response = Some(response);
+            }
+        }
+        Ok(())
+    }
+
+    async fn upload_finish(
+        &self,
+        _ctx: &FileRequestContext<'_>,
+        _path: &MediaServiceUploadPath,
+        state: Self::UploadState,
+        _summary: UploadSummary,
+    ) -> Result<JsonResponse<UploadResponse>, MediaServiceFileError> {
+        state.response.map(JsonResponse::ok).ok_or_else(|| {
+            MediaServiceFileError::handler_contract("upload finished without a file")
+        })
+    }
+
+    async fn download_by_file_id(
+        &self,
+        _ctx: &FileRequestContext<'_>,
+        path: MediaServiceDownloadByFileIdPath,
+    ) -> Result<DownloadResponse, MediaServiceFileError> {
+        let (data, content_type) = self
+            .storage
+            .get(&path.file_id)
+            .await
+            .map_err(|e| {
+                error!(error = %e, "failed to read media");
+                MediaServiceFileError::Internal
+            })?
+            .ok_or(MediaServiceFileError::NotFound)?;
+
+        let size = data.len() as u64;
+        let mut response = DownloadResponse::bytes(data).content_length(size)?;
+        // Images were content-type-restricted at upload, so serving the stored
+        // type inline is safe and lets <img> render them.
+        if let Some(content_type) = content_type {
+            response = response.content_type(content_type)?;
+        }
+        Ok(response)
+    }
+}

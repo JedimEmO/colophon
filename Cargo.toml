@@ -1,0 +1,59 @@
+[workspace]
+members = ["crates/colophon-api", "crates/colophon-server"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# --- RAS (rust-api-stack) — git deps, pinned to a rev for reproducible builds.
+# Bump the rev (origin/master) to pull RAS changes. ---
+ras-rest-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59", default-features = false }
+ras-rest-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-file-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59", default-features = false }
+ras-file-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-auth-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-transport-core      = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-identity-core       = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-identity-session    = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-identity-oauth2     = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+ras-permission-manifest = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+
+# --- local crates ---
+colophon-api = { path = "crates/colophon-api" }
+
+# --- third-party (versions matched to RAS where shared) ---
+anyhow = "1.0"
+async-trait = "0.1"
+base64 = "0.22"
+sha2 = "0.10"
+axum = { version = "0.8", features = ["multipart"] }
+axum-extra = { version = "0.10", features = ["query"] }
+axum-test = "18.7.0"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+http = "1.0"
+schemars = "1.0.0-alpha.20"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls", "http2", "charset"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "macros", "migrate"] }
+thiserror = "2.0"
+tokio = { version = "1.0", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+# markdown rendering pipeline
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+syntect = "5.2"
+ammonia = "4"
+# MCP server (rmcp) — streamable HTTP transport; server+macros are default features
+rmcp = { version = "1.8", features = ["transport-streamable-http-server"] }
+# Backup/restore archive (tar.gz)
+tar = "0.4"
+flate2 = "1"

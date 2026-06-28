@@ -1,0 +1,19 @@
+/target
+/data
+/uploads
+.env
+*.db
+*.db-shm
+*.db-wal
+
+# frontend build output (Phase 2)
+/web/**/dist
+/web/**/target
+
+# node / playwright (Phase 3)
+node_modules
+/e2e/test-results
+/e2e/playwright-report
+
+# mdBook output (Phase 4)
+/docs/book
