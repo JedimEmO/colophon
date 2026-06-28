@@ -397,7 +397,11 @@ async fn token(State(st): State<Arc<OAuthState>>, Form(f): Form<TokenForm>) -> R
         );
     }
     if redirect_uri != issued.redirect_uri {
-        return error_json(StatusCode::BAD_REQUEST, "invalid_grant", "redirect_uri mismatch");
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+            "redirect_uri mismatch",
+        );
     }
     if !verify_pkce(&verifier, &issued.code_challenge) {
         return error_json(
@@ -460,7 +464,10 @@ pub fn oauth_router(state: Arc<OAuthState>) -> Router {
             "/.well-known/oauth-authorization-server/mcp",
             get(authorization_server),
         )
-        .route("/.well-known/openid-configuration", get(authorization_server))
+        .route(
+            "/.well-known/openid-configuration",
+            get(authorization_server),
+        )
         .route("/oauth/register", post(register))
         .route("/oauth/authorize", get(authorize))
         .route("/oauth/token", post(token))

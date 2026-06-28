@@ -32,5 +32,8 @@ async fn logout_clears_the_session_cookie() {
     let cookie = resp.header(header::SET_COOKIE);
     let cookie = cookie.to_str().unwrap();
     assert!(cookie.contains("colophon_session="), "got: {cookie}");
-    assert!(cookie.contains("Max-Age=0"), "expected an expiring cookie: {cookie}");
+    assert!(
+        cookie.contains("Max-Age=0"),
+        "expected an expiring cookie: {cookie}"
+    );
 }

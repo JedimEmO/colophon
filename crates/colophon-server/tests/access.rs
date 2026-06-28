@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
-use colophon_api::{Acl, MeResponse, Post, PostListResponse, ProjectListResponse, VideoListResponse};
+use colophon_api::{
+    Acl, MeResponse, Post, PostListResponse, ProjectListResponse, VideoListResponse,
+};
 use colophon_server::access::{AccessPredicate, Action, Authorizer, Principal, PrincipalResolver};
 use colophon_server::build_router;
 use colophon_server::markdown::{MarkdownRenderer, PulldownSyntectRenderer};
@@ -99,16 +101,18 @@ async fn host_authorizer_override_is_honored() {
 
     let list: PostListResponse = s.get("/api/v1/posts").await.json();
     assert_eq!(list.total, 2);
-    s.get("/api/v1/posts/members-only")
-        .await
-        .assert_status_ok();
+    s.get("/api/v1/posts/members-only").await.assert_status_ok();
 }
 
 #[tokio::test]
 async fn me_reports_roles_and_audiences() {
     let s = server().await;
 
-    let me: MeResponse = s.get("/api/v1/me").authorization_bearer(MEMBER).await.json();
+    let me: MeResponse = s
+        .get("/api/v1/me")
+        .authorization_bearer(MEMBER)
+        .await
+        .json();
     assert!(!me.is_admin);
     assert!(me.audiences.contains(&"premium".to_string()));
 
@@ -137,7 +141,9 @@ async fn update_preserves_acl_when_omitted() {
         .await
         .assert_status_ok();
 
-    s.get("/api/v1/posts/secret").await.assert_status_not_found();
+    s.get("/api/v1/posts/secret")
+        .await
+        .assert_status_not_found();
     s.get("/api/v1/posts/secret")
         .authorization_bearer(MEMBER)
         .await
@@ -172,11 +178,17 @@ async fn videos_and_projects_respect_acl() {
 
     // Anonymous sees only the public one of each.
     assert_eq!(
-        s.get("/api/v1/videos").await.json::<VideoListResponse>().total,
+        s.get("/api/v1/videos")
+            .await
+            .json::<VideoListResponse>()
+            .total,
         1
     );
     assert_eq!(
-        s.get("/api/v1/projects").await.json::<ProjectListResponse>().total,
+        s.get("/api/v1/projects")
+            .await
+            .json::<ProjectListResponse>()
+            .total,
         1
     );
     // A premium member sees both videos.
@@ -204,7 +216,11 @@ impl PrincipalResolver for StaffResolver {
             .as_ref()
             .and_then(|m| m.get("roles"))
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
         let is_admin = roles.contains("admin");
         Principal {
@@ -222,7 +238,8 @@ const STAFF_ADMIN: &str = "staff-admin-token";
 async fn staff_server() -> TestServer {
     let pool = memory_pool().await.expect("pool");
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(PulldownSyntectRenderer::new());
-    let service = service_from_pool(pool, renderer).with_principal_resolver(Arc::new(StaffResolver));
+    let service =
+        service_from_pool(pool, renderer).with_principal_resolver(Arc::new(StaffResolver));
     let staff = |sub: &str, role: &str| AuthenticatedUser {
         user_id: sub.to_string(),
         permissions: std::iter::once("content:write".to_string()).collect(),
@@ -242,15 +259,19 @@ async fn write_acl_gates_non_admin_editors() {
     let editor_post: Post = s
         .post("/api/v1/admin/posts")
         .authorization_bearer(STAFF_ADMIN)
-        .json(&json!({ "title": "Editor Doc", "body_markdown": "x", "tags": [], "publish": false,
-            "acl": { "read": ["public"], "write": ["role:editor"] } }))
+        .json(
+            &json!({ "title": "Editor Doc", "body_markdown": "x", "tags": [], "publish": false,
+            "acl": { "read": ["public"], "write": ["role:editor"] } }),
+        )
         .await
         .json();
     let admin_post: Post = s
         .post("/api/v1/admin/posts")
         .authorization_bearer(STAFF_ADMIN)
-        .json(&json!({ "title": "Admin Doc", "body_markdown": "x", "tags": [], "publish": false,
-            "acl": { "read": ["public"], "write": ["role:admin"] } }))
+        .json(
+            &json!({ "title": "Admin Doc", "body_markdown": "x", "tags": [], "publish": false,
+            "acl": { "read": ["public"], "write": ["role:admin"] } }),
+        )
         .await
         .json();
 

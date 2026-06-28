@@ -161,9 +161,11 @@ async fn main() -> Result<()> {
     // before the global layers so security headers / tracing / dev-CORS wrap it.
     if cfg.mcp_enabled {
         // When OAuth is on, a 401 from /mcp advertises the authorization server.
-        let mcp_oauth = oauth_state.as_ref().map(|_| colophon_server::oauth::OAuthDiscovery {
-            public_base_url: cfg.public_base_url.clone(),
-        });
+        let mcp_oauth = oauth_state
+            .as_ref()
+            .map(|_| colophon_server::oauth::OAuthDiscovery {
+                public_base_url: cfg.public_base_url.clone(),
+            });
         app = app.merge(colophon_server::mcp::mcp_router(
             mcp_service,
             make_auth(),
@@ -181,11 +183,13 @@ async fn main() -> Result<()> {
 
     // Backup / restore over the API — a file_service! (auth via the macro,
     // content:write), routes /api/v1/admin/backup + /restore.
-    let backup_router = colophon_api::BackupServiceBuilder::new(
-        colophon_server::backup::BackupServiceImpl::new(pool.clone(), cfg.uploads_dir.clone().into()),
-    )
-    .auth_provider(make_auth())
-    .build();
+    let backup_router =
+        colophon_api::BackupServiceBuilder::new(colophon_server::backup::BackupServiceImpl::new(
+            pool.clone(),
+            cfg.uploads_dir.clone().into(),
+        ))
+        .auth_provider(make_auth())
+        .build();
     app = app.merge(backup_router);
 
     // Always mount auth routes; /auth/login routes to GitHub or the dev token.

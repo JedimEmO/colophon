@@ -68,9 +68,15 @@ async fn authorization_server_metadata() {
         .await
         .unwrap();
     assert_eq!(body["issuer"], BASE);
-    assert_eq!(body["authorization_endpoint"], format!("{BASE}/oauth/authorize"));
+    assert_eq!(
+        body["authorization_endpoint"],
+        format!("{BASE}/oauth/authorize")
+    );
     assert_eq!(body["token_endpoint"], format!("{BASE}/oauth/token"));
-    assert_eq!(body["registration_endpoint"], format!("{BASE}/oauth/register"));
+    assert_eq!(
+        body["registration_endpoint"],
+        format!("{BASE}/oauth/register")
+    );
     assert_eq!(body["code_challenge_methods_supported"][0], "S256");
     assert_eq!(body["token_endpoint_auth_methods_supported"][0], "none");
 }
@@ -186,7 +192,13 @@ async fn authorize_rejects_plain_pkce_via_redirect() {
         .unwrap();
     assert_eq!(resp.status(), 303);
     let location = resp.headers()["location"].to_str().unwrap();
-    assert!(location.starts_with("http://localhost:9000/cb"), "got: {location}");
-    assert!(location.contains("error=invalid_request"), "got: {location}");
+    assert!(
+        location.starts_with("http://localhost:9000/cb"),
+        "got: {location}"
+    );
+    assert!(
+        location.contains("error=invalid_request"),
+        "got: {location}"
+    );
     assert!(location.contains("state=xyz"), "got: {location}");
 }

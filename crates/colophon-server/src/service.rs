@@ -17,9 +17,7 @@ use colophon_api::{
     UpdateProfileRequest, UpdateProjectRequest, UpdateSiteSettingsRequest, UpdateVideoRequest,
     Video, VideoListResponse, VideoSummary,
 };
-use colophon_api::{
-    CompareOp, ContentType, Filter, Query, QueryField, QueryResponse, ScalarValue,
-};
+use colophon_api::{CompareOp, ContentType, Filter, Query, QueryField, QueryResponse, ScalarValue};
 use ras_auth_core::AuthenticatedUser;
 use ras_rest_core::{RestError, RestResponse, RestResult};
 
@@ -134,12 +132,19 @@ impl CmsServiceImpl {
         let projection = query.projection.as_deref();
         let (items, total) = match ct {
             ContentType::Post => {
-                let (docs, total) = self.posts.query(&spec, &access).await.map_err(map_repo_err)?;
+                let (docs, total) = self
+                    .posts
+                    .query(&spec, &access)
+                    .await
+                    .map_err(map_repo_err)?;
                 (project_rows(&docs, "post", projection, ct)?, total)
             }
             ContentType::Video => {
-                let (docs, total) =
-                    self.videos.query(&spec, &access).await.map_err(map_repo_err)?;
+                let (docs, total) = self
+                    .videos
+                    .query(&spec, &access)
+                    .await
+                    .map_err(map_repo_err)?;
                 (project_rows(&docs, "video", projection, ct)?, total)
             }
             ContentType::Project => {
@@ -165,7 +170,11 @@ impl CmsServiceImpl {
 
     async fn sync_video_media(&self, video: &Video) {
         let ids = media_ids(None, &[], &video.description_markdown);
-        if let Err(e) = self.media_refs.set_references("video", &video.id, &ids).await {
+        if let Err(e) = self
+            .media_refs
+            .set_references("video", &video.id, &ids)
+            .await
+        {
             tracing::warn!(error = %e, "failed to sync video media references");
         }
     }
@@ -206,8 +215,20 @@ impl CmsServiceImpl {
         };
         for (content_type, id) in referrers {
             let acl = match content_type.as_str() {
-                "post" => self.posts.get_by_id(&id).await.ok().flatten().map(|p| p.acl),
-                "video" => self.videos.get_by_id(&id).await.ok().flatten().map(|v| v.acl),
+                "post" => self
+                    .posts
+                    .get_by_id(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|p| p.acl),
+                "video" => self
+                    .videos
+                    .get_by_id(&id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|v| v.acl),
                 "project" => self
                     .projects
                     .get_by_id(&id)
@@ -441,8 +462,12 @@ fn project_rows<T: serde::Serialize>(
     projection: Option<&[QueryField]>,
     ct: ContentType,
 ) -> Result<Vec<serde_json::Value>, RestError> {
-    let keep: Option<std::collections::HashSet<&str>> = projection
-        .map(|fields| fields.iter().map(|f| crate::query::column_for(*f, ct)).collect());
+    let keep: Option<std::collections::HashSet<&str>> = projection.map(|fields| {
+        fields
+            .iter()
+            .map(|f| crate::query::column_for(*f, ct))
+            .collect()
+    });
     docs.iter()
         .map(|doc| {
             let mut value = serde_json::to_value(doc)
@@ -644,8 +669,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<PostListResponse> {
-        self.list_posts(StatusFilter::Published, tag, page, per_page, self.read_access())
-            .await
+        self.list_posts(
+            StatusFilter::Published,
+            tag,
+            page,
+            per_page,
+            self.read_access(),
+        )
+        .await
     }
 
     async fn get_posts_by_slug(&self, slug: String) -> RestResult<Post> {
@@ -837,8 +868,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<VideoListResponse> {
-        self.list_videos(StatusFilter::Published, tag, page, per_page, self.read_access())
-            .await
+        self.list_videos(
+            StatusFilter::Published,
+            tag,
+            page,
+            per_page,
+            self.read_access(),
+        )
+        .await
     }
 
     async fn get_videos_by_slug(&self, slug: String) -> RestResult<Video> {
@@ -1025,8 +1062,14 @@ impl CmsServiceTrait for CmsServiceImpl {
         page: Option<u32>,
         per_page: Option<u32>,
     ) -> RestResult<ProjectListResponse> {
-        self.list_projects(StatusFilter::Published, tag, page, per_page, self.read_access())
-            .await
+        self.list_projects(
+            StatusFilter::Published,
+            tag,
+            page,
+            per_page,
+            self.read_access(),
+        )
+        .await
     }
 
     async fn get_projects_by_slug(&self, slug: String) -> RestResult<Project> {

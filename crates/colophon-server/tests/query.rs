@@ -98,7 +98,12 @@ async fn unknown_field_is_rejected() {
         "content_type": "post",
         "filter": { "compare": { "field": "bogus", "op": "eq", "value": { "kind": "str", "value": "x" } } }
     });
-    let code = s.post("/api/v1/query").json(&q).await.status_code().as_u16();
+    let code = s
+        .post("/api/v1/query")
+        .json(&q)
+        .await
+        .status_code()
+        .as_u16();
     assert!(code == 400 || code == 422, "expected 400/422, got {code}");
 }
 
@@ -127,7 +132,9 @@ async fn injection_value_is_bound() {
     });
     assert_eq!(query(&s, Some(ADMIN), q).await.total, 0);
     assert_eq!(
-        query(&s, Some(ADMIN), json!({ "content_type": "post" })).await.total,
+        query(&s, Some(ADMIN), json!({ "content_type": "post" }))
+            .await
+            .total,
         3
     );
 }
@@ -166,9 +173,14 @@ async fn filter_operators() {
     seed(&s).await; // rust-tips (public), premium (restricted), draft (public, unpublished)
 
     // In
-    let in_q = query(&s, Some(ADMIN), json!({ "content_type": "post",
+    let in_q = query(
+        &s,
+        Some(ADMIN),
+        json!({ "content_type": "post",
         "filter": { "in": { "field": "slug", "values": [
-            { "kind": "str", "value": "rust-tips" }, { "kind": "str", "value": "premium" } ] } } })).await;
+            { "kind": "str", "value": "rust-tips" }, { "kind": "str", "value": "premium" } ] } } }),
+    )
+    .await;
     assert_eq!(in_q.total, 2);
     // Or
     let or_q = query(&s, Some(ADMIN), json!({ "content_type": "post", "filter": { "or": [
@@ -180,8 +192,13 @@ async fn filter_operators() {
         "filter": { "not": { "compare": { "field": "published", "op": "eq", "value": { "kind": "bool", "value": true } } } } })).await;
     assert_eq!(not_q.total, 1);
     // IsNull published_at — only the draft has no publish date
-    let null_q = query(&s, Some(ADMIN), json!({ "content_type": "post",
-        "filter": { "is_null": { "field": "published_at" } } })).await;
+    let null_q = query(
+        &s,
+        Some(ADMIN),
+        json!({ "content_type": "post",
+        "filter": { "is_null": { "field": "published_at" } } }),
+    )
+    .await;
     assert_eq!(null_q.total, 1);
 }
 
@@ -212,12 +229,22 @@ async fn text_match_defined_and_ne_operators() {
     seed(&s).await; // "Rust Tips", "Premium" (both published), "Draft" (no publish date)
 
     // matches: case-insensitive substring on a text field
-    let m = query(&s, Some(ADMIN), json!({ "content_type": "post",
-        "filter": { "matches": { "field": "title", "pattern": "RUST" } } })).await;
+    let m = query(
+        &s,
+        Some(ADMIN),
+        json!({ "content_type": "post",
+        "filter": { "matches": { "field": "title", "pattern": "RUST" } } }),
+    )
+    .await;
     assert_eq!(m.total, 1);
     // is_defined: only the two published posts have a published_at
-    let d = query(&s, Some(ADMIN), json!({ "content_type": "post",
-        "filter": { "is_defined": { "field": "published_at" } } })).await;
+    let d = query(
+        &s,
+        Some(ADMIN),
+        json!({ "content_type": "post",
+        "filter": { "is_defined": { "field": "published_at" } } }),
+    )
+    .await;
     assert_eq!(d.total, 2);
     // ne: everything but the draft slug
     let ne = query(&s, Some(ADMIN), json!({ "content_type": "post",

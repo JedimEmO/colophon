@@ -67,7 +67,10 @@ async fn restricted_content_image_is_gated() {
         .await
         .assert_status(StatusCode::CREATED);
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::OK
+    );
     assert_eq!(download_status(&s, Some(ADMIN), &img).await, StatusCode::OK);
 }
 
@@ -86,7 +89,10 @@ async fn body_embedded_image_is_tracked() {
         .await
         .assert_status(StatusCode::CREATED);
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -94,7 +100,10 @@ async fn orphan_image_is_admin_only() {
     let s = server_with_media().await;
     let img = upload(&s).await; // referenced by no content
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(download_status(&s, Some(ADMIN), &img).await, StatusCode::OK);
 }
 
@@ -119,7 +128,10 @@ async fn acl_change_regates_image_live() {
         .await
         .assert_status_ok();
     assert_eq!(download_status(&s, None, &img).await, StatusCode::NOT_FOUND);
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -133,14 +145,20 @@ async fn deleting_content_orphans_its_media() {
             "acl": { "read": ["aud:premium"], "write": ["role:editor"] } }))
         .await
         .json();
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::OK);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::OK
+    );
 
     // Deleting the only referrer orphans the blob ⇒ admin-only again.
     s.delete(&format!("/api/v1/admin/posts/{}", post.id))
         .authorization_bearer(ADMIN)
         .await
         .assert_status_ok();
-    assert_eq!(download_status(&s, Some(MEMBER), &img).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        download_status(&s, Some(MEMBER), &img).await,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(download_status(&s, Some(ADMIN), &img).await, StatusCode::OK);
 }
 
@@ -206,7 +224,10 @@ async fn reconcile_backfills_media_references() {
         .execute(&h.pool)
         .await
         .unwrap();
-    assert_eq!(download_status(s, Some(MEMBER), &img).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        download_status(s, Some(MEMBER), &img).await,
+        StatusCode::NOT_FOUND
+    );
 
     // The startup reconcile rebuilds references from existing content.
     h.service.reconcile_media_references().await.unwrap();

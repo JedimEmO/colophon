@@ -37,7 +37,8 @@ fn mcp_unauthorized(oauth: Option<&OAuthDiscovery>, headers: &HeaderMap) -> Resp
     let mut resp = StatusCode::UNAUTHORIZED.into_response();
     if let Some(disc) = oauth {
         let base = crate::oauth::resolve_base_url(disc.public_base_url.as_deref(), headers);
-        let value = format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
+        let value =
+            format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource\"");
         if let Ok(hv) = HeaderValue::from_str(&value) {
             resp.headers_mut().insert(header::WWW_AUTHENTICATE, hv);
         }

@@ -259,7 +259,9 @@ fn push_value(qb: &mut QueryBuilder<'_, Sqlite>, value: &ScalarValue) {
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn push_node(qb: &mut QueryBuilder<'_, Sqlite>, node: &SqlNode) {

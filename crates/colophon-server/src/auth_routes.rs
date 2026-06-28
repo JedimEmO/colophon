@@ -68,7 +68,10 @@ async fn callback(State(state): State<AuthState>, Query(query): Query<CallbackQu
 
     // Is this leg of the flow an MCP OAuth authorization request? It is iff the
     // GitHub `state` matches a pending authorization we parked in `/oauth/authorize`.
-    let mcp_pending = state.oauth.as_ref().and_then(|o| o.take_pending(&csrf_state));
+    let mcp_pending = state
+        .oauth
+        .as_ref()
+        .and_then(|o| o.take_pending(&csrf_state));
 
     let payload = serde_json::json!({ "code": code, "state": csrf_state });
     let session = session_service.begin_session("github", payload).await;
@@ -78,7 +81,8 @@ async fn callback(State(state): State<AuthState>, Query(query): Query<CallbackQu
         // hand control back to the MCP client's redirect_uri.
         (Some(pending), Ok(token)) => {
             let oauth = state.oauth.as_ref().expect("pending implies oauth enabled");
-            let auth_code = oauth.issue_code(token, pending.code_challenge, pending.redirect_uri.clone());
+            let auth_code =
+                oauth.issue_code(token, pending.code_challenge, pending.redirect_uri.clone());
             let mut params: Vec<(&str, &str)> = vec![("code", &auth_code)];
             if let Some(s) = &pending.client_state {
                 params.push(("state", s));

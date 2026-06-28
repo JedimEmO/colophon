@@ -140,7 +140,10 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
     fields.push(tags_field("Tech stack", &tech));
     fields.push(bool_toggle("Featured", &featured));
     fields.push(bool_toggle("Published", &published));
-    fields.push(tags_field("Read access (public · aud:x · role:x · user:x)", &read_acl));
+    fields.push(tags_field(
+        "Read access (public · aud:x · role:x · user:x)",
+        &read_acl,
+    ));
     fields.push(tags_field("Write access (role:x · user:x)", &write_acl));
 
     let on_save: Rc<dyn Fn()> = Rc::new(
