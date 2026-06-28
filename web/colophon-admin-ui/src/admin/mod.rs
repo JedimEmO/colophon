@@ -378,6 +378,36 @@ fn chip(label: &str, on_remove: impl Fn() + 'static) -> Dom {
     })
 }
 
+// ---- ACL editor (two `tags_field`s of grant tokens) ----
+
+/// An item's `read` grant tokens for the editor (defaults to `public` for new
+/// items). Tokens are `public` / `aud:x` / `role:x` / `user:x`.
+pub fn acl_read_tokens(acl: Option<&colophon_api::Acl>) -> Vec<String> {
+    acl.map(|a| a.read.iter().map(|g| g.as_token()).collect())
+        .unwrap_or_else(|| vec!["public".to_string()])
+}
+
+/// An item's `write` grant tokens (defaults to `role:editor` for new items).
+pub fn acl_write_tokens(acl: Option<&colophon_api::Acl>) -> Vec<String> {
+    acl.map(|a| a.write.iter().map(|g| g.as_token()).collect())
+        .unwrap_or_else(|| vec!["role:editor".to_string()])
+}
+
+/// Parse the read/write token lists back into an `Acl` (blank tokens dropped).
+pub fn acl_from_tokens(read: &[String], write: &[String]) -> colophon_api::Acl {
+    let parse = |list: &[String]| -> Vec<colophon_api::Grant> {
+        list.iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map(colophon_api::Grant::from_token)
+            .collect()
+    };
+    colophon_api::Acl {
+        read: parse(read),
+        write: parse(write),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Editor scaffold
 // ---------------------------------------------------------------------------

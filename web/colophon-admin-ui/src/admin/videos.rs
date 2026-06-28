@@ -10,8 +10,9 @@ use futures_signals::signal_vec::{MutableVec, SignalVecExt};
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    admin_row, admin_shell, bool_toggle, clear_dirty, editor_view, list_header, tags_field,
-    text_field, title_and_slug, EditorView, SaveStatus,
+    acl_from_tokens, acl_read_tokens, acl_write_tokens, admin_row, admin_shell, bool_toggle,
+    clear_dirty, editor_view, list_header, tags_field, text_field, title_and_slug, EditorView,
+    SaveStatus,
 };
 use crate::app::App;
 use crate::components::{page_container, section_header};
@@ -128,6 +129,8 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
             .unwrap_or_default(),
     );
     let published = Mutable::new(was_published);
+    let read_acl = Mutable::new(acl_read_tokens(existing.as_ref().map(|v| &v.acl)));
+    let write_acl = Mutable::new(acl_write_tokens(existing.as_ref().map(|v| &v.acl)));
     let status = Mutable::new(SaveStatus::Idle);
 
     let mut fields = title_and_slug("Title", &title, &slug);
@@ -136,9 +139,11 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
     fields.push(text_field("Duration seconds (optional)", &duration));
     fields.push(tags_field("Tags", &tags));
     fields.push(bool_toggle("Published", &published));
+    fields.push(tags_field("Read access (public · aud:x · role:x · user:x)", &read_acl));
+    fields.push(tags_field("Write access (role:x · user:x)", &write_acl));
 
     let on_save: Rc<dyn Fn()> = Rc::new(
-        clone!(app, title, slug, youtube, thumb, duration, tags, body, published, status, edit_id => move || {
+        clone!(app, title, slug, youtube, thumb, duration, tags, body, published, read_acl, write_acl, status, edit_id => move || {
             let title_v = title.get_cloned();
             if title_v.trim().is_empty() {
                 status.set(SaveStatus::Error("Title is required.".into()));
@@ -149,13 +154,14 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
                 return;
             }
             status.set(SaveStatus::Saving);
-            spawn_local(clone!(app, slug, youtube, thumb, duration, tags, body, published, status, edit_id => async move {
+            spawn_local(clone!(app, slug, youtube, thumb, duration, tags, body, published, read_acl, write_acl, status, edit_id => async move {
                 let client = app.authed_client();
                 let slug_v = slug.get_cloned();
                 let slug_opt = (!slug_v.trim().is_empty()).then_some(slug_v);
                 let thumb_v = thumb.get_cloned();
                 let thumb_opt = (!thumb_v.trim().is_empty()).then_some(thumb_v);
                 let dur_opt = duration.get_cloned().trim().parse().ok();
+                let acl = acl_from_tokens(&read_acl.get_cloned(), &write_acl.get_cloned());
                 let ok = match edit_id {
                     None => client.post_admin_videos(CreateVideoRequest {
                         title: title_v,
@@ -165,6 +171,7 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
                         thumbnail_url: thumb_opt,
                         duration_seconds: dur_opt,
                         tags: tags.get_cloned(),
+                        acl: Some(acl),
                         publish: published.get(),
                     }).await.is_ok(),
                     Some(id) => {
@@ -176,6 +183,7 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
                             thumbnail_url: thumb_opt,
                             duration_seconds: dur_opt,
                             tags: Some(tags.get_cloned()),
+                            acl: Some(acl),
                         }).await.is_ok();
                         if ok && published.get() != was_published {
                             ok = if published.get() {
