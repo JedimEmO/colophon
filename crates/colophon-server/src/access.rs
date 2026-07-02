@@ -5,25 +5,18 @@
 //! [`Authorizer`] port). Both ship with working defaults a host app can override
 //! (`CmsServiceImpl::with_principal_resolver` / `with_authorizer`).
 //!
-//! Public reads are `UNAUTHORIZED` at the transport, but an authenticated member
-//! must still see their restricted content — so reads need an *optional*
-//! principal. [`optional_principal_mw`] authenticates the bearer **if present**
-//! (never rejecting) and stashes the resolved principal in the
-//! [`struct@CURRENT_PRINCIPAL`] task-local; service read methods read it via
-//! [`Principal::current`]. This is fail-closed: no/invalid token ⇒ anonymous ⇒
-//! public-only.
+//! Public reads are declared `OPTIONAL_AUTH` in the contract: RAS resolves the
+//! bearer **if present** (never rejecting — an invalid token downgrades to
+//! anonymous) and hands the handler a [`ras_auth_core::Caller`]. The service maps
+//! that to a [`Principal`] via `principal_of_caller`, so an authenticated member
+//! sees their restricted content while anonymous callers get public-only —
+//! fail-closed, with the caller passed as an explicit, typed argument.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
-use axum::extract::{Request, State};
-use axum::middleware::Next;
-use axum::response::Response;
 use colophon_api::{Acl, Grant};
-use ras_auth_core::{AuthProvider, AuthenticatedUser};
+use ras_auth_core::AuthenticatedUser;
 use sqlx::{QueryBuilder, Sqlite};
-
-use crate::auth::bearer_token;
 
 /// The authenticated (or anonymous) caller, in colophon's own vocabulary.
 #[derive(Debug, Clone, Default)]
@@ -61,20 +54,6 @@ impl Principal {
         }
         tokens
     }
-
-    /// The principal scoped onto the current request by [`optional_principal_mw`].
-    /// Returns an anonymous principal when none was set (e.g. the middleware is
-    /// absent, or on the MCP/backup paths) — fail-closed.
-    pub fn current() -> Self {
-        CURRENT_PRINCIPAL
-            .try_with(|p| p.clone())
-            .unwrap_or_default()
-    }
-}
-
-tokio::task_local! {
-    /// The caller resolved for the current request (see [`optional_principal_mw`]).
-    pub static CURRENT_PRINCIPAL: Principal;
 }
 
 /// PORT 1 — a host maps its authenticated identity into a colophon [`Principal`].
@@ -212,30 +191,4 @@ fn grant_allows(grant: &Grant, principal: &Principal, action: Action) -> bool {
         Grant::Role(r) => principal.roles.contains(r),
         Grant::User(u) => &principal.subject == u,
     }
-}
-
-/// State for [`optional_principal_mw`].
-#[derive(Clone)]
-pub struct PrincipalState {
-    pub auth: Arc<dyn AuthProvider>,
-    pub resolver: Arc<dyn PrincipalResolver>,
-}
-
-/// Best-effort authentication for public routes: if a bearer is present, resolve
-/// the principal; otherwise anonymous. Never rejects (an invalid token on a
-/// public read downgrades to anonymous). Scopes the principal as a task-local for
-/// the duration of the request so service read methods can read it.
-pub async fn optional_principal_mw(
-    State(state): State<PrincipalState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let principal = match bearer_token(req.headers()) {
-        Some(token) => match state.auth.authenticate(token).await {
-            Ok(user) => state.resolver.resolve(&user),
-            Err(_) => Principal::anonymous(),
-        },
-        None => Principal::anonymous(),
-    };
-    CURRENT_PRINCIPAL.scope(principal, next.run(req)).await
 }

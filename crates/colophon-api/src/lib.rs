@@ -780,10 +780,10 @@ rest_service!({
     docs_path: "/docs",
     endpoints: [
         // ---- public reads (published only) ----
-        GET UNAUTHORIZED posts
+        GET OPTIONAL_AUTH posts
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> PostListResponse,
-        GET UNAUTHORIZED posts/{slug: String}() -> Post,
+        GET OPTIONAL_AUTH posts/{slug: String}() -> Post,
 
         // ---- admin (content:write) ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/posts
@@ -797,10 +797,10 @@ rest_service!({
         POST   WITH_PERMISSIONS(["content:write"]) admin/posts/{id: String}/unpublish() -> Post,
 
         // ---- videos: public reads ----
-        GET UNAUTHORIZED videos
+        GET OPTIONAL_AUTH videos
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> VideoListResponse,
-        GET UNAUTHORIZED videos/{slug: String}() -> Video,
+        GET OPTIONAL_AUTH videos/{slug: String}() -> Video,
         // ---- videos: admin ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/videos
             ? status: Option<String> & page: Option<u32> & per_page: Option<u32>
@@ -813,10 +813,10 @@ rest_service!({
         POST   WITH_PERMISSIONS(["content:write"]) admin/videos/{id: String}/unpublish() -> Video,
 
         // ---- projects: public reads ----
-        GET UNAUTHORIZED projects
+        GET OPTIONAL_AUTH projects
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> ProjectListResponse,
-        GET UNAUTHORIZED projects/{slug: String}() -> Project,
+        GET OPTIONAL_AUTH projects/{slug: String}() -> Project,
         // ---- projects: admin ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/projects
             ? status: Option<String> & page: Option<u32> & per_page: Option<u32>
@@ -843,7 +843,7 @@ rest_service!({
         GET WITH_PERMISSIONS([]) me() -> MeResponse,
 
         // ---- typed query (anonymous ⇒ public only; richer for authed members) ----
-        POST UNAUTHORIZED query(Query) -> QueryResponse,
+        POST OPTIONAL_AUTH query(Query) -> QueryResponse,
 
         // ---- liveness ----
         GET UNAUTHORIZED health() -> HealthResponse,

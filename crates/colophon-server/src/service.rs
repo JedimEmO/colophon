@@ -18,7 +18,7 @@ use colophon_api::{
     Video, VideoListResponse, VideoSummary,
 };
 use colophon_api::{CompareOp, ContentType, Filter, Query, QueryField, QueryResponse, ScalarValue};
-use ras_auth_core::AuthenticatedUser;
+use ras_auth_core::{AuthenticatedUser, Caller};
 use ras_rest_core::{RestError, RestResponse, RestResult};
 
 use crate::access::{
@@ -82,12 +82,6 @@ impl CmsServiceImpl {
     pub fn with_principal_resolver(mut self, resolver: Arc<dyn PrincipalResolver>) -> Self {
         self.resolver = resolver;
         self
-    }
-
-    /// The principal resolver, so the router can build the optional-principal
-    /// middleware with the same policy.
-    pub fn principal_resolver(&self) -> Arc<dyn PrincipalResolver> {
-        self.resolver.clone()
     }
 
     /// Authorize a write-class action on a loaded item, or 403.
@@ -524,10 +518,21 @@ fn reconcile_filter(page: u32) -> ListFilter {
 }
 
 impl CmsServiceImpl {
-    /// The read-access predicate for the current (task-local) principal — public
-    /// list reads pass this; admin reads pass `AccessPredicate::AllowAll`.
-    fn read_access(&self) -> AccessPredicate {
-        self.authorizer.read_predicate(&Principal::current())
+    /// Resolve a colophon [`Principal`] from an `OPTIONAL_AUTH` caller: the
+    /// authenticated user (if any) mapped through the resolver, else anonymous.
+    /// Fail-closed — no/invalid credential ⇒ anonymous ⇒ public-only.
+    fn principal_of_caller(&self, caller: &Caller) -> Principal {
+        caller
+            .authenticated()
+            .map(|user| self.resolver.resolve(user))
+            .unwrap_or_default()
+    }
+
+    /// The read-access predicate for an `OPTIONAL_AUTH` caller — public list reads
+    /// pass this; admin reads pass `AccessPredicate::AllowAll`.
+    fn read_access(&self, caller: &Caller) -> AccessPredicate {
+        self.authorizer
+            .read_predicate(&self.principal_of_caller(caller))
     }
 
     async fn list_posts(
@@ -655,8 +660,8 @@ impl CmsServiceTrait for CmsServiceImpl {
         }))
     }
 
-    async fn post_query(&self, body: Query) -> RestResult<QueryResponse> {
-        let principal = Principal::current();
+    async fn post_query(&self, caller: Caller, body: Query) -> RestResult<QueryResponse> {
+        let principal = self.principal_of_caller(&caller);
         let access = self.authorizer.read_predicate(&principal);
         self.query_with(body, access, !principal.is_admin).await
     }
@@ -665,6 +670,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn get_posts(
         &self,
+        caller: Caller,
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
@@ -674,12 +680,12 @@ impl CmsServiceTrait for CmsServiceImpl {
             tag,
             page,
             per_page,
-            self.read_access(),
+            self.read_access(&caller),
         )
         .await
     }
 
-    async fn get_posts_by_slug(&self, slug: String) -> RestResult<Post> {
+    async fn get_posts_by_slug(&self, caller: Caller, slug: String) -> RestResult<Post> {
         let post = self
             .posts
             .get_by_slug(&slug, Visibility::PublishedOnly)
@@ -688,7 +694,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             .ok_or_else(|| RestError::not_found("post not found"))?;
         if !self
             .authorizer
-            .authorize(&Principal::current(), &post.acl, Action::Read)
+            .authorize(&self.principal_of_caller(&caller), &post.acl, Action::Read)
         {
             return Err(RestError::not_found("post not found"));
         }
@@ -864,6 +870,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn get_videos(
         &self,
+        caller: Caller,
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
@@ -873,12 +880,12 @@ impl CmsServiceTrait for CmsServiceImpl {
             tag,
             page,
             per_page,
-            self.read_access(),
+            self.read_access(&caller),
         )
         .await
     }
 
-    async fn get_videos_by_slug(&self, slug: String) -> RestResult<Video> {
+    async fn get_videos_by_slug(&self, caller: Caller, slug: String) -> RestResult<Video> {
         let video = self
             .videos
             .get_by_slug(&slug, Visibility::PublishedOnly)
@@ -887,7 +894,7 @@ impl CmsServiceTrait for CmsServiceImpl {
             .ok_or_else(|| RestError::not_found("video not found"))?;
         if !self
             .authorizer
-            .authorize(&Principal::current(), &video.acl, Action::Read)
+            .authorize(&self.principal_of_caller(&caller), &video.acl, Action::Read)
         {
             return Err(RestError::not_found("video not found"));
         }
@@ -1058,6 +1065,7 @@ impl CmsServiceTrait for CmsServiceImpl {
 
     async fn get_projects(
         &self,
+        caller: Caller,
         tag: Option<String>,
         page: Option<u32>,
         per_page: Option<u32>,
@@ -1067,22 +1075,23 @@ impl CmsServiceTrait for CmsServiceImpl {
             tag,
             page,
             per_page,
-            self.read_access(),
+            self.read_access(&caller),
         )
         .await
     }
 
-    async fn get_projects_by_slug(&self, slug: String) -> RestResult<Project> {
+    async fn get_projects_by_slug(&self, caller: Caller, slug: String) -> RestResult<Project> {
         let project = self
             .projects
             .get_by_slug(&slug, Visibility::PublishedOnly)
             .await
             .map_err(map_repo_err)?
             .ok_or_else(|| RestError::not_found("project not found"))?;
-        if !self
-            .authorizer
-            .authorize(&Principal::current(), &project.acl, Action::Read)
-        {
+        if !self.authorizer.authorize(
+            &self.principal_of_caller(&caller),
+            &project.acl,
+            Action::Read,
+        ) {
             return Err(RestError::not_found("project not found"));
         }
         Ok(RestResponse::ok(project))
