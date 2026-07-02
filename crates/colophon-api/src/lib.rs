@@ -18,6 +18,94 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
+// Access control (per-document ACLs)
+// ---------------------------------------------------------------------------
+
+/// One ACL grant. Serialized as a compact string so the on-disk JSON and the SQL
+/// access-filter vocabulary are identical: `"public"`, `"aud:<id>"`,
+/// `"role:<id>"`, `"user:<subject>"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "String", from = "String")]
+pub enum Grant {
+    /// Anyone, including anonymous visitors (meaningful for `read`).
+    Public,
+    Audience(String),
+    Role(String),
+    User(String),
+}
+
+impl Grant {
+    /// The compact token used both in the stored JSON and the SQL access filter.
+    pub fn as_token(&self) -> String {
+        match self {
+            Grant::Public => "public".to_string(),
+            Grant::Audience(a) => format!("aud:{a}"),
+            Grant::Role(r) => format!("role:{r}"),
+            Grant::User(u) => format!("user:{u}"),
+        }
+    }
+
+    /// Parse a token; an unknown/unprefixed value is treated as a role (lenient).
+    pub fn from_token(s: &str) -> Self {
+        if s == "public" {
+            Grant::Public
+        } else if let Some(a) = s.strip_prefix("aud:") {
+            Grant::Audience(a.to_string())
+        } else if let Some(r) = s.strip_prefix("role:") {
+            Grant::Role(r.to_string())
+        } else if let Some(u) = s.strip_prefix("user:") {
+            Grant::User(u.to_string())
+        } else {
+            Grant::Role(s.to_string())
+        }
+    }
+}
+
+impl From<Grant> for String {
+    fn from(g: Grant) -> String {
+        g.as_token()
+    }
+}
+
+impl From<String> for Grant {
+    fn from(s: String) -> Grant {
+        Grant::from_token(&s)
+    }
+}
+
+// Manual schema (the `into`/`from` serde shim precludes the derive): a Grant is a
+// string on the wire.
+impl schemars::JsonSchema for Grant {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Grant".into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
+    }
+}
+
+/// Per-document access control: who may read, who may write. The shipped default
+/// is world-readable, editor-writable. `read: []` (no `public`) means
+/// "admins/owners only". Read grants gate the public reads + the query layer;
+/// write grants gate edits/deletes/publish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Acl {
+    #[serde(default)]
+    pub read: Vec<Grant>,
+    #[serde(default)]
+    pub write: Vec<Grant>,
+}
+
+impl Default for Acl {
+    fn default() -> Self {
+        Self {
+            read: vec![Grant::Public],
+            write: vec![Grant::Role("editor".to_string())],
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Blog posts
 // ---------------------------------------------------------------------------
 
@@ -26,6 +114,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Post {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub title: String,
     pub excerpt: Option<String>,
@@ -43,6 +133,8 @@ pub struct Post {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PostSummary {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub title: String,
     pub excerpt: Option<String>,
@@ -63,6 +155,9 @@ pub struct PostListResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreatePostRequest {
     pub title: String,
+    /// Access control. Omitted ⇒ the shipped default (public-read, editor-write).
+    #[serde(default)]
+    pub acl: Option<Acl>,
     /// If omitted, the server derives a slug from the title.
     pub slug: Option<String>,
     pub excerpt: Option<String>,
@@ -77,6 +172,9 @@ pub struct CreatePostRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UpdatePostRequest {
     pub title: Option<String>,
+    /// Replace the ACL. Omitted ⇒ unchanged.
+    #[serde(default)]
+    pub acl: Option<Acl>,
     pub slug: Option<String>,
     pub excerpt: Option<String>,
     pub body_markdown: Option<String>,
@@ -91,6 +189,8 @@ pub struct UpdatePostRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Video {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub title: String,
     pub youtube_id: String,
@@ -108,6 +208,8 @@ pub struct Video {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VideoSummary {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub title: String,
     pub youtube_id: String,
@@ -128,6 +230,8 @@ pub struct VideoListResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreateVideoRequest {
     pub title: String,
+    #[serde(default)]
+    pub acl: Option<Acl>,
     pub slug: Option<String>,
     pub youtube_id: String,
     pub description_markdown: String,
@@ -140,6 +244,8 @@ pub struct CreateVideoRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UpdateVideoRequest {
     pub title: Option<String>,
+    #[serde(default)]
+    pub acl: Option<Acl>,
     pub slug: Option<String>,
     pub youtube_id: Option<String>,
     pub description_markdown: Option<String>,
@@ -155,6 +261,8 @@ pub struct UpdateVideoRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Project {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub name: String,
     pub tagline: Option<String>,
@@ -175,6 +283,8 @@ pub struct Project {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectSummary {
     pub id: String,
+    #[serde(default)]
+    pub acl: Acl,
     pub slug: String,
     pub name: String,
     pub tagline: Option<String>,
@@ -198,6 +308,8 @@ pub struct ProjectListResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CreateProjectRequest {
     pub name: String,
+    #[serde(default)]
+    pub acl: Option<Acl>,
     pub slug: Option<String>,
     pub tagline: Option<String>,
     pub body_markdown: String,
@@ -213,6 +325,8 @@ pub struct CreateProjectRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UpdateProjectRequest {
     pub name: Option<String>,
+    #[serde(default)]
+    pub acl: Option<Acl>,
     pub slug: Option<String>,
     pub tagline: Option<String>,
     pub body_markdown: Option<String>,
@@ -379,6 +493,12 @@ pub struct RenderResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MeResponse {
     pub subject: String,
+    /// The caller's roles + audiences (resolved by the Principal port) — the
+    /// admin UI uses these to populate the ACL grant pickers.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default)]
+    pub audiences: Vec<String>,
     pub login: Option<String>,
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
@@ -408,6 +528,164 @@ pub struct RestoreSummary {
     pub videos: u64,
     pub projects: u64,
     pub media: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Typed query layer (a strongly-typed, Sanity-flavored content query)
+// ---------------------------------------------------------------------------
+//
+// The query is a real typed struct (not a parsed string, not arbitrary JSON).
+// Filter / order / slice operate over a closed, whitelisted field set, so the
+// server can compile it to safe parameterized SQL. Projection trims the returned
+// fields; the response rows are dynamic JSON that the client re-types via the
+// fallible [`QueryResponse::typed`].
+
+/// Which content collection a query targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentType {
+    Post,
+    Video,
+    Project,
+}
+
+/// A comparison operand. Tagged so the wire form stays strongly typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ScalarValue {
+    Str(String),
+    Int(i64),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Asc,
+    Desc,
+}
+
+/// The closed, whitelisted set of queryable fields (the shared content envelope).
+/// A closed enum *is* the column whitelist — an unknown field fails to
+/// deserialize (422) before any SQL is built. Type-specific fields are a
+/// documented follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueryField {
+    Id,
+    Slug,
+    Title,
+    Tags,
+    Published,
+    PublishedAt,
+    CreatedAt,
+    UpdatedAt,
+}
+
+/// A typed predicate tree. Not a string — the server lowers it to parameterized
+/// SQL (scalars bound, identifiers from the closed `QueryField` whitelist).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    All,
+    And(Vec<Filter>),
+    Or(Vec<Filter>),
+    Not(Box<Filter>),
+    Compare {
+        field: QueryField,
+        op: CompareOp,
+        value: ScalarValue,
+    },
+    In {
+        field: QueryField,
+        values: Vec<ScalarValue>,
+    },
+    /// JSON-array membership (e.g. `tags` contains a value).
+    Contains {
+        field: QueryField,
+        value: ScalarValue,
+    },
+    IsDefined {
+        field: QueryField,
+    },
+    IsNull {
+        field: QueryField,
+    },
+    /// Case-insensitive substring match on a text field.
+    Matches {
+        field: QueryField,
+        pattern: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sort {
+    pub field: QueryField,
+    pub direction: Direction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Slice {
+    pub offset: u32,
+    pub limit: u32,
+}
+
+impl Default for Slice {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            limit: 20,
+        }
+    }
+}
+
+/// A typed content query. `filter`/`order`/`slice`/`projection` are all optional.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Query {
+    pub content_type: ContentType,
+    #[serde(default)]
+    pub filter: Option<Filter>,
+    #[serde(default)]
+    pub order: Vec<Sort>,
+    #[serde(default)]
+    pub slice: Slice,
+    /// Fields to return. `None` ⇒ all (shared) fields. Projection makes the rows
+    /// partial, hence the fallible client-side typing.
+    #[serde(default)]
+    pub projection: Option<Vec<QueryField>>,
+}
+
+/// A query result. Rows are dynamic JSON (because projection makes the shape
+/// vary); each row carries a `_type` discriminator. Re-type with [`Self::typed`].
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct QueryResponse {
+    pub items: Vec<serde_json::Value>,
+    pub total: u64,
+}
+
+impl QueryResponse {
+    /// Re-type the dynamic rows into a caller-chosen struct — **fallible**: a row
+    /// that doesn't satisfy `T` (e.g. a field the projection omitted) is an error.
+    /// Use the full `Post`/`Video`/`Project` for un-projected queries, or a struct
+    /// matching your projection.
+    pub fn typed<T: serde::de::DeserializeOwned>(&self) -> Result<Vec<T>, serde_json::Error> {
+        self.items
+            .iter()
+            .cloned()
+            .map(serde_json::from_value)
+            .collect()
+    }
 }
 
 // Image uploads: admin-gated upload, public ranged download (so `<img>` works
@@ -469,6 +747,31 @@ file_service!({
     ]
 });
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_without_acl_defaults_to_public_read() {
+        // An older backup / payload has no `acl` field — it must restore as public.
+        let json = r#"{
+            "id":"1","slug":"s","title":"t","excerpt":null,"body_markdown":"",
+            "body_html":"","tags":[],"cover_image_id":null,"published":true,
+            "published_at":null,"created_at":"","updated_at":""
+        }"#;
+        let post: Post = serde_json::from_str(json).unwrap();
+        assert_eq!(post.acl, Acl::default());
+        assert!(post.acl.read.contains(&Grant::Public));
+    }
+
+    #[test]
+    fn grant_token_roundtrips() {
+        for token in ["public", "aud:premium", "role:editor", "user:42"] {
+            assert_eq!(Grant::from_token(token).as_token(), token);
+        }
+    }
+}
+
 rest_service!({
     service_name: CmsService,
     base_path: "/api/v1",
@@ -477,10 +780,10 @@ rest_service!({
     docs_path: "/docs",
     endpoints: [
         // ---- public reads (published only) ----
-        GET UNAUTHORIZED posts
+        GET OPTIONAL_AUTH posts
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> PostListResponse,
-        GET UNAUTHORIZED posts/{slug: String}() -> Post,
+        GET OPTIONAL_AUTH posts/{slug: String}() -> Post,
 
         // ---- admin (content:write) ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/posts
@@ -494,10 +797,10 @@ rest_service!({
         POST   WITH_PERMISSIONS(["content:write"]) admin/posts/{id: String}/unpublish() -> Post,
 
         // ---- videos: public reads ----
-        GET UNAUTHORIZED videos
+        GET OPTIONAL_AUTH videos
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> VideoListResponse,
-        GET UNAUTHORIZED videos/{slug: String}() -> Video,
+        GET OPTIONAL_AUTH videos/{slug: String}() -> Video,
         // ---- videos: admin ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/videos
             ? status: Option<String> & page: Option<u32> & per_page: Option<u32>
@@ -510,10 +813,10 @@ rest_service!({
         POST   WITH_PERMISSIONS(["content:write"]) admin/videos/{id: String}/unpublish() -> Video,
 
         // ---- projects: public reads ----
-        GET UNAUTHORIZED projects
+        GET OPTIONAL_AUTH projects
             ? tag: Option<String> & page: Option<u32> & per_page: Option<u32>
             () -> ProjectListResponse,
-        GET UNAUTHORIZED projects/{slug: String}() -> Project,
+        GET OPTIONAL_AUTH projects/{slug: String}() -> Project,
         // ---- projects: admin ----
         GET    WITH_PERMISSIONS(["content:write"]) admin/projects
             ? status: Option<String> & page: Option<u32> & per_page: Option<u32>
@@ -538,6 +841,9 @@ rest_service!({
 
         // ---- session echo (any authenticated user) ----
         GET WITH_PERMISSIONS([]) me() -> MeResponse,
+
+        // ---- typed query (anonymous ⇒ public only; richer for authed members) ----
+        POST OPTIONAL_AUTH query(Query) -> QueryResponse,
 
         // ---- liveness ----
         GET UNAUTHORIZED health() -> HealthResponse,

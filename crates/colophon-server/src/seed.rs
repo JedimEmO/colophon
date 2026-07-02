@@ -2,9 +2,10 @@
 //! table when it's empty. Goes through the real repos + renderer so markdown is
 //! rendered exactly as authored content would be.
 
-use colophon_api::{Post, Profile, Project, SocialLink, Video};
+use colophon_api::{Acl, Post, Profile, Project, SocialLink, Video};
 use sqlx::sqlite::SqlitePool;
 
+use crate::access::AccessPredicate;
 use crate::markdown::MarkdownRenderer;
 use crate::profile_repo::SqliteProfileRepository;
 use crate::projects_repo::SqliteProjectRepository;
@@ -26,6 +27,7 @@ fn list_all() -> ListFilter {
         tag: None,
         page: 1,
         per_page: 1,
+        access: AccessPredicate::AllowAll,
     }
 }
 
@@ -48,6 +50,7 @@ pub async fn seed_demo(pool: &SqlitePool, renderer: &dyn MarkdownRenderer) -> an
                     body_markdown: body.to_string(),
                     tags: tags.iter().map(|s| s.to_string()).collect(),
                     cover_image_id: None,
+                    acl: Acl::default(),
                     published: true,
                     published_at: Some(when.clone()),
                     created_at: when.clone(),
@@ -72,6 +75,7 @@ pub async fn seed_demo(pool: &SqlitePool, renderer: &dyn MarkdownRenderer) -> an
                     thumbnail_url: None,
                     duration_seconds: None,
                     tags: tags.iter().map(|s| s.to_string()).collect(),
+                    acl: Acl::default(),
                     published: true,
                     published_at: Some(when.clone()),
                     created_at: when.clone(),
@@ -99,6 +103,7 @@ pub async fn seed_demo(pool: &SqlitePool, renderer: &dyn MarkdownRenderer) -> an
                     screenshot_ids: Vec::new(),
                     tech_stack: p.tech.iter().map(|s| s.to_string()).collect(),
                     featured: p.featured,
+                    acl: Acl::default(),
                     published: true,
                     published_at: Some(when.clone()),
                     created_at: when.clone(),

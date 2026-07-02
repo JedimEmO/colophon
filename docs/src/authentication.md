@@ -4,7 +4,11 @@ colophon separates **identity** (who are you?) from **permissions** (what may yo
 are built on [rust-api-stack](https://github.com/JedimEmO/rust-api-stack) traits, so the
 defaults ship out of the box and other providers drop in without touching the engine.
 
-- **Public reads** need nothing.
+- **Public reads** need nothing — but they're *optionally* authenticated: present a valid
+  bearer token and colophon shows the [access-controlled content](./access-control.md) the
+  caller is entitled to (an absent or invalid token is silently anonymous, never a `401`).
+  These endpoints are declared `OPTIONAL_AUTH` in the RAS contract, so the optional caller
+  arrives as an explicit, typed handler argument.
 - **All writes** require the `content:write` permission.
 
 ## GitHub OAuth (the default)
