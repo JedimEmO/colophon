@@ -255,6 +255,7 @@ async fn all_items<T, R: ContentRepository<T> + ?Sized>(repo: &R) -> anyhow::Res
                 tag: None,
                 page,
                 per_page: 100,
+                access: crate::access::AccessPredicate::AllowAll,
             })
             .await?;
         let n = items.len();

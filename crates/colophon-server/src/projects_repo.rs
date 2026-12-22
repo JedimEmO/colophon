@@ -5,8 +5,10 @@ use colophon_api::Project;
 use sqlx::sqlite::SqlitePool;
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 
+use crate::access::AccessPredicate;
+use crate::query::{CompiledQuery, push_order, push_where};
 use crate::repo::{ContentRepository, ListFilter, RepoError, Visibility};
-use crate::sqlite::{is_unique_violation, page_bounds, push_list_filters};
+use crate::sqlite::{is_unique_violation, page_bounds, parse_acl, push_list_filters};
 
 #[derive(FromRow)]
 struct ProjectRow {
@@ -26,6 +28,7 @@ struct ProjectRow {
     published_at: Option<String>,
     created_at: String,
     updated_at: String,
+    acl: String,
 }
 
 impl ProjectRow {
@@ -47,6 +50,7 @@ impl ProjectRow {
             published_at: self.published_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            acl: parse_acl(&self.acl),
         })
     }
 }
@@ -73,6 +77,8 @@ impl ContentRepository<Project> for SqliteProjectRepository {
             filter.status,
             "projects.tech_stack",
             &filter.tag,
+            "projects.acl",
+            &filter.access,
         );
         let total: i64 = count.build_query_scalar().fetch_one(&self.pool).await?;
 
@@ -82,6 +88,8 @@ impl ContentRepository<Project> for SqliteProjectRepository {
             filter.status,
             "projects.tech_stack",
             &filter.tag,
+            "projects.acl",
+            &filter.access,
         );
         query.push(" ORDER BY featured DESC, COALESCE(published_at, created_at) DESC LIMIT ");
         query.push_bind(per_page);
@@ -127,12 +135,13 @@ impl ContentRepository<Project> for SqliteProjectRepository {
     async fn create(&self, p: &Project) -> Result<(), RepoError> {
         let screenshots = serde_json::to_string(&p.screenshot_ids)?;
         let tech = serde_json::to_string(&p.tech_stack)?;
+        let acl = serde_json::to_string(&p.acl)?;
         let result = sqlx::query(
             "INSERT INTO projects \
              (id, slug, name, tagline, body_markdown, body_html, repo_url, live_url, \
               cover_image_id, screenshot_ids, tech_stack, featured, published, published_at, \
-              created_at, updated_at) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              created_at, updated_at, acl) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(&p.id)
         .bind(&p.slug)
@@ -150,6 +159,7 @@ impl ContentRepository<Project> for SqliteProjectRepository {
         .bind(&p.published_at)
         .bind(&p.created_at)
         .bind(&p.updated_at)
+        .bind(&acl)
         .execute(&self.pool)
         .await;
         match result {
@@ -162,11 +172,12 @@ impl ContentRepository<Project> for SqliteProjectRepository {
     async fn update(&self, p: &Project) -> Result<(), RepoError> {
         let screenshots = serde_json::to_string(&p.screenshot_ids)?;
         let tech = serde_json::to_string(&p.tech_stack)?;
+        let acl = serde_json::to_string(&p.acl)?;
         let result = sqlx::query(
             "UPDATE projects SET \
              slug = ?, name = ?, tagline = ?, body_markdown = ?, body_html = ?, repo_url = ?, \
              live_url = ?, cover_image_id = ?, screenshot_ids = ?, tech_stack = ?, featured = ?, \
-             published = ?, published_at = ?, updated_at = ? WHERE id = ?",
+             published = ?, published_at = ?, updated_at = ?, acl = ? WHERE id = ?",
         )
         .bind(&p.slug)
         .bind(&p.name)
@@ -182,6 +193,7 @@ impl ContentRepository<Project> for SqliteProjectRepository {
         .bind(p.published)
         .bind(&p.published_at)
         .bind(&p.updated_at)
+        .bind(&acl)
         .bind(&p.id)
         .execute(&self.pool)
         .await;
@@ -198,5 +210,37 @@ impl ContentRepository<Project> for SqliteProjectRepository {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn query(
+        &self,
+        spec: &CompiledQuery,
+        access: &AccessPredicate,
+    ) -> Result<(Vec<Project>, u64), RepoError> {
+        let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM projects WHERE ");
+        push_where(&mut count, spec, access, "projects.acl");
+        let total: i64 = count.build_query_scalar().fetch_one(&self.pool).await?;
+
+        let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM projects WHERE ");
+        push_where(&mut query, spec, access, "projects.acl");
+        push_order(
+            &mut query,
+            spec,
+            "featured DESC, COALESCE(published_at, created_at) DESC",
+        );
+        query.push(" LIMIT ");
+        query.push_bind(spec.limit);
+        query.push(" OFFSET ");
+        query.push_bind(spec.offset);
+
+        let rows: Vec<ProjectRow> = query
+            .build_query_as::<ProjectRow>()
+            .fetch_all(&self.pool)
+            .await?;
+        let projects = rows
+            .into_iter()
+            .map(ProjectRow::into_project)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((projects, total as u64))
     }
 }

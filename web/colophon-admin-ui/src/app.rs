@@ -110,6 +110,20 @@ impl App {
         self.admin.set(AdminState::Anon);
         dominator::routing::go_to_url("#/admin");
     }
+
+    /// Explicit logout: drop the local token *and* navigate to `/auth/logout` so
+    /// the server clears the httpOnly session cookie (which media `<img>` loads
+    /// use). JS can't clear an httpOnly cookie itself.
+    pub fn logout(&self) {
+        if let Some(storage) = web_sys::window().and_then(|w| w.session_storage().ok().flatten()) {
+            let _ = storage.remove_item(TOKEN_KEY);
+        }
+        self.auth_token.set(None);
+        self.admin.set(AdminState::Anon);
+        if let Some(loc) = web_sys::window().map(|w| w.location()) {
+            let _ = loc.set_href("/auth/logout");
+        }
+    }
 }
 
 /// Fetch the customized site settings; on failure the built-in defaults remain.

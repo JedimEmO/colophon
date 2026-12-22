@@ -77,10 +77,8 @@ mod tests {
 
     #[tokio::test]
     async fn admin_login_is_case_insensitive() {
-        let p = GitHubAllowlistPermissions::new(
-            HashSet::new(),
-            HashSet::from(["Octocat".to_string()]),
-        );
+        let p =
+            GitHubAllowlistPermissions::new(HashSet::new(), HashSet::from(["Octocat".to_string()]));
         let perms = p
             .get_permissions(&identity("999", "octocat"))
             .await

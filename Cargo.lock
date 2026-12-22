@@ -2016,7 +2016,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 [[package]]
 name = "ras-auth-core"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "cookie",
  "http",
@@ -2028,7 +2028,7 @@ dependencies = [
 [[package]]
 name = "ras-file-core"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "bytes",
  "futures-core",
@@ -2041,7 +2041,7 @@ dependencies = [
 [[package]]
 name = "ras-file-macro"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2054,7 +2054,7 @@ dependencies = [
 [[package]]
 name = "ras-identity-core"
 version = "0.1.1"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2065,7 +2065,7 @@ dependencies = [
 [[package]]
 name = "ras-identity-session"
 version = "0.2.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "async-trait",
  "base64",
@@ -2084,7 +2084,7 @@ dependencies = [
 [[package]]
 name = "ras-permission-manifest"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2093,7 +2093,7 @@ dependencies = [
 [[package]]
 name = "ras-rest-core"
 version = "0.1.1"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "ras-auth-core",
  "ras-version-core",
@@ -2104,7 +2104,7 @@ dependencies = [
 [[package]]
 name = "ras-rest-macro"
 version = "0.2.1"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2121,7 +2121,7 @@ dependencies = [
 [[package]]
 name = "ras-transport-core"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2139,7 +2139,7 @@ dependencies = [
 [[package]]
 name = "ras-version-core"
 version = "0.1.0"
-source = "git+https://github.com/JedimEmO/rust-api-stack?rev=1dec245dfa4750c57c7010904fb8735182990c59#1dec245dfa4750c57c7010904fb8735182990c59"
+source = "git+https://github.com/JedimEmO/rust-api-stack?rev=8c5f6ec03603330834365d8c444c740cccbb43b0#8c5f6ec03603330834365d8c444c740cccbb43b0"
 
 [[package]]
 name = "redox_syscall"

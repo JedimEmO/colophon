@@ -10,8 +10,9 @@ use futures_signals::signal_vec::{MutableVec, SignalVecExt};
 use wasm_bindgen_futures::spawn_local;
 
 use super::{
-    admin_row, admin_shell, bool_toggle, clear_dirty, editor_view, list_header, tags_field,
-    text_field, title_and_slug, EditorView, SaveStatus,
+    acl_from_tokens, acl_read_tokens, acl_write_tokens, admin_row, admin_shell, bool_toggle,
+    clear_dirty, editor_view, list_header, tags_field, text_field, title_and_slug, EditorView,
+    SaveStatus,
 };
 use crate::app::App;
 use crate::components::{page_container, section_header};
@@ -128,6 +129,8 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
     );
     let featured = Mutable::new(existing.as_ref().map(|p| p.featured).unwrap_or(false));
     let published = Mutable::new(was_published);
+    let read_acl = Mutable::new(acl_read_tokens(existing.as_ref().map(|p| &p.acl)));
+    let write_acl = Mutable::new(acl_write_tokens(existing.as_ref().map(|p| &p.acl)));
     let status = Mutable::new(SaveStatus::Idle);
 
     let mut fields = title_and_slug("Name", &name, &slug);
@@ -137,19 +140,25 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
     fields.push(tags_field("Tech stack", &tech));
     fields.push(bool_toggle("Featured", &featured));
     fields.push(bool_toggle("Published", &published));
+    fields.push(tags_field(
+        "Read access (public · aud:x · role:x · user:x)",
+        &read_acl,
+    ));
+    fields.push(tags_field("Write access (role:x · user:x)", &write_acl));
 
     let on_save: Rc<dyn Fn()> = Rc::new(
-        clone!(app, name, slug, tagline, repo, live, tech, body, featured, published, status, edit_id => move || {
+        clone!(app, name, slug, tagline, repo, live, tech, body, featured, published, read_acl, write_acl, status, edit_id => move || {
             let name_v = name.get_cloned();
             if name_v.trim().is_empty() {
                 status.set(SaveStatus::Error("Name is required.".into()));
                 return;
             }
             status.set(SaveStatus::Saving);
-            spawn_local(clone!(app, slug, tagline, repo, live, tech, body, featured, published, status, edit_id => async move {
+            spawn_local(clone!(app, slug, tagline, repo, live, tech, body, featured, published, read_acl, write_acl, status, edit_id => async move {
                 let client = app.authed_client();
                 let opt = |m: &Mutable<String>| { let v = m.get_cloned(); (!v.trim().is_empty()).then_some(v) };
                 let slug_opt = opt(&slug);
+                let acl = acl_from_tokens(&read_acl.get_cloned(), &write_acl.get_cloned());
                 let ok = match edit_id {
                     None => client.post_admin_projects(CreateProjectRequest {
                         name: name_v,
@@ -162,6 +171,7 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
                         screenshot_ids: Vec::new(),
                         tech_stack: tech.get_cloned(),
                         featured: featured.get(),
+                        acl: Some(acl),
                         publish: published.get(),
                     }).await.is_ok(),
                     Some(id) => {
@@ -176,6 +186,7 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
                             screenshot_ids: None,
                             tech_stack: Some(tech.get_cloned()),
                             featured: Some(featured.get()),
+                            acl: Some(acl),
                         }).await.is_ok();
                         if ok && published.get() != was_published {
                             ok = if published.get() {

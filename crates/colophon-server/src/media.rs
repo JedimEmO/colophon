@@ -10,13 +10,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use colophon_api::{
     MediaServiceDownloadByFileIdPath, MediaServiceFileError, MediaServiceTrait,
     MediaServiceUploadPart, MediaServiceUploadPath, UploadResponse,
 };
+use ras_auth_core::AuthProvider;
 use ras_file_core::{DownloadResponse, FileRequestContext, JsonResponse, UploadSummary};
 use sqlx::sqlite::SqlitePool;
 use tracing::error;
+
+use crate::access::Principal;
+use crate::service::CmsServiceImpl;
 
 /// Detect a supported image from its leading bytes, returning the canonical
 /// content-type. The stored type is derived from the *bytes*, never trusted from
@@ -257,5 +265,69 @@ impl MediaServiceTrait for MediaServiceImpl {
             response = response.content_type(content_type)?;
         }
         Ok(response)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Download access guard
+// ---------------------------------------------------------------------------
+
+/// Cookie names the guard accepts (prod uses the `__Host-` prefix; dev can't, as
+/// it requires `Secure` which isn't sent over plain http).
+const SESSION_COOKIES: [&str; 2] = ["__Host-colophon_session", "colophon_session"];
+
+#[derive(Clone)]
+pub struct MediaGuardState {
+    pub service: Arc<CmsServiceImpl>,
+    pub auth: Arc<dyn AuthProvider>,
+}
+
+/// The caller's credential for a media download: a session cookie (so `<img>`
+/// loads authenticate) or a bearer token.
+fn media_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(token) = crate::auth::bearer_token(headers) {
+        return Some(token);
+    }
+    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+    for pair in cookies.split(';') {
+        let pair = pair.trim();
+        for name in SESSION_COOKIES {
+            if let Some(value) = pair
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('='))
+            {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Guard for `/api/media/download/{id}`: serve a blob only to a caller some
+/// referencing content's live ACL admits (admins always; no referrer ⇒ 404 —
+/// fail closed). Non-download media routes (upload) pass through to their own
+/// auth gate.
+pub async fn media_acl_guard(
+    State(state): State<MediaGuardState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let Some(file_id) = req.uri().path().strip_prefix("/api/media/download/") else {
+        return next.run(req).await; // not a download — leave upload to its own gate
+    };
+    let file_id = file_id.to_string();
+
+    let principal = match media_token(req.headers()) {
+        Some(token) => match state.auth.authenticate(token).await {
+            Ok(user) => state.service.principal_of(&user),
+            Err(_) => Principal::anonymous(),
+        },
+        None => Principal::anonymous(),
+    };
+
+    if state.service.media_allows_read(&file_id, &principal).await {
+        next.run(req).await
+    } else {
+        StatusCode::NOT_FOUND.into_response()
     }
 }

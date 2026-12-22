@@ -59,7 +59,9 @@ impl AppRouter {
 
 pub fn make_app_router() -> AppRouter {
     let mut router = Router::<RouteResolver>::new();
-    router.insert("#/", Box::new(|_| Ok(Route::Home))).unwrap_throw();
+    router
+        .insert("#/", Box::new(|_| Ok(Route::Home)))
+        .unwrap_throw();
     router
         .insert("#/blog", Box::new(|_| Ok(Route::Blog)))
         .unwrap_throw();

@@ -112,7 +112,9 @@ async fn mcp_401_advertises_oauth_when_enabled() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     assert!(
-        www.contains(r#"resource_metadata="https://example.test/.well-known/oauth-protected-resource""#),
+        www.contains(
+            r#"resource_metadata="https://example.test/.well-known/oauth-protected-resource""#
+        ),
         "expected OAuth discovery in WWW-Authenticate, got: {www:?}"
     );
 }

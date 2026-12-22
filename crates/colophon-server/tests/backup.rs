@@ -8,7 +8,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum_test::TestServer;
 use axum_test::multipart::{MultipartForm, Part};
-use colophon_api::{BackupServiceBuilder, Post, RestoreSummary};
+use colophon_api::{BackupServiceBuilder, Grant, Post, PostListResponse, RestoreSummary};
 use colophon_server::auth::StaticTokenAuthProvider;
 use colophon_server::backup::BackupServiceImpl;
 use colophon_server::build_router;
@@ -114,4 +114,62 @@ async fn backup_then_restore_round_trip() {
         .multipart(form)
         .await
         .assert_status_unauthorized();
+}
+
+#[tokio::test]
+async fn restore_preserves_acl() {
+    let server_a = app(memory_pool().await.unwrap(), tmp_dir());
+    server_a
+        .post("/api/v1/admin/posts")
+        .authorization_bearer(TOKEN)
+        .json(&json!({
+            "title": "Members Backup", "body_markdown": "x", "tags": [], "publish": true,
+            "acl": { "read": ["aud:premium"], "write": ["role:editor"] }
+        }))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let archive = server_a
+        .get("/api/v1/admin/backup")
+        .authorization_bearer(TOKEN)
+        .await
+        .as_bytes()
+        .to_vec();
+
+    let server_b = app(memory_pool().await.unwrap(), tmp_dir());
+    let form = MultipartForm::new().add_part(
+        "file",
+        Part::bytes(archive)
+            .file_name("backup.tar.gz")
+            .mime_type("application/gzip"),
+    );
+    server_b
+        .post("/api/v1/admin/restore")
+        .authorization_bearer(TOKEN)
+        .multipart(form)
+        .await
+        .assert_status_ok();
+
+    // Still restricted after restore (anonymous 404) — the ACL round-tripped and
+    // was not reset to the public default.
+    server_b
+        .get("/api/v1/posts/members-backup")
+        .await
+        .assert_status_not_found();
+    let posts: PostListResponse = server_b
+        .get("/api/v1/admin/posts")
+        .authorization_bearer(TOKEN)
+        .await
+        .json();
+    let restored = posts
+        .items
+        .iter()
+        .find(|p| p.slug == "members-backup")
+        .expect("restored post");
+    assert!(
+        restored
+            .acl
+            .read
+            .iter()
+            .any(|g| matches!(g, Grant::Audience(a) if a == "premium"))
+    );
 }

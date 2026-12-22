@@ -11,16 +11,19 @@ publish = false
 [workspace.dependencies]
 # --- RAS (rust-api-stack) — git deps, pinned to a rev for reproducible builds.
 # Bump the rev (origin/master) to pull RAS changes. ---
-ras-rest-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59", default-features = false }
-ras-rest-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-file-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59", default-features = false }
-ras-file-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-auth-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-transport-core      = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-identity-core       = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-identity-session    = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-identity-oauth2     = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
-ras-permission-manifest = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "1dec245dfa4750c57c7010904fb8735182990c59" }
+# NOTE: currently pinned to the `feature/optional-auth-route-level` branch tip
+# (OPTIONAL_AUTH route level; bumps ras-permission-manifest SCHEMA_VERSION 1→2, so
+# all ten crates must move together). Re-pin to master once that PR merges.
+ras-rest-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0", default-features = false }
+ras-rest-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-file-macro          = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0", default-features = false }
+ras-file-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-auth-core           = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-transport-core      = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-identity-core       = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-identity-session    = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-identity-oauth2     = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
+ras-permission-manifest = { git = "https://github.com/JedimEmO/rust-api-stack", rev = "8c5f6ec03603330834365d8c444c740cccbb43b0" }
 
 # --- local crates ---
 colophon-api = { path = "crates/colophon-api" }

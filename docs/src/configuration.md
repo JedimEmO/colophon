@@ -9,6 +9,7 @@ Everything is configured by environment variables, parsed in one place
 | `BIND_HOST` / `BIND_PORT` | listen address | `127.0.0.1` / `3000` |
 | `APP_ENV` | `development` ⇒ permissive CORS, docs exposed, dev token honored | `production` |
 | `FRONTEND_DIST` | built SPA directory to serve | `./web/dist` |
+| `FRAME_SRC` | origins the SPA may embed in a frame, besides YouTube (comma-separated) | — |
 | `UPLOADS_DIR` | media blob directory | `./uploads` |
 | `SEED_DEMO` | seed demo content if tables are empty | `false` |
 | `DEV_API_TOKEN` | static dev bearer (dev only) | — |
