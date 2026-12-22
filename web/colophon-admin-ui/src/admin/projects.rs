@@ -83,7 +83,7 @@ fn editor_form(app: Arc<App>, existing: Option<Project>) -> Dom {
     let view_href = existing
         .as_ref()
         .filter(|p| p.published)
-        .map(|_| "#/projects".to_string());
+        .map(|_| "/projects".to_string());
 
     let name = Mutable::new(
         existing

@@ -47,6 +47,7 @@ pub fn blog_post_page(app: Arc<App>, slug: String) -> Dom {
 }
 
 fn article_view(post: Post) -> Dom {
+    colophon_admin_ui::routing::set_title(Some(&post.title));
     let date = post.published_at.clone().unwrap_or_default();
     let date = date.split('T').next().unwrap_or("").to_string();
     html!("article", {

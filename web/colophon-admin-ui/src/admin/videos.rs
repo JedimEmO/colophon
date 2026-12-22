@@ -83,7 +83,7 @@ fn editor_form(app: Arc<App>, existing: Option<Video>) -> Dom {
     let view_href = existing
         .as_ref()
         .filter(|v| v.published)
-        .map(|_| "#/videos".to_string());
+        .map(|_| "/videos".to_string());
 
     let title = Mutable::new(
         existing

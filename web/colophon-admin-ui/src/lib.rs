@@ -3,7 +3,8 @@
 //!
 //! A host application:
 //! 1. constructs an [`App`] (the typed API client + auth/session context),
-//! 2. renders its own public pages with the [`components`] UI kit, and
+//! 2. renders its own public pages with the [`components`] UI kit, at the
+//!    addresses that [`routing`] gives it, and
 //! 3. delegates `#/admin/*` routes to [`admin::match_route`] + [`admin::view`].
 //!
 //! The `example` crate in this workspace is a minimal host that does exactly that.
@@ -14,6 +15,7 @@ pub mod components;
 pub mod loadable;
 pub mod markdown;
 pub mod reveal;
+pub mod routing;
 
 pub use app::{AdminState, App};
 

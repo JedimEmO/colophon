@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod media;
 pub mod media_refs;
 pub mod oauth;
+pub mod pages;
 pub mod permissions;
 pub mod profile_repo;
 pub mod projects_repo;
@@ -37,7 +38,6 @@ use ras_auth_core::AuthProvider;
 use ras_identity_session::{JwtAlgorithm, JwtAuthProvider, SessionConfig, SessionService};
 use sqlx::sqlite::SqlitePool;
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::auth::{CmsAuthProvider, StaticTokenAuthProvider};
@@ -87,6 +87,13 @@ pub fn build_router<A: AuthProvider + 'static>(service: CmsServiceImpl, auth: A)
 /// security-header/CSP layers, then serves with graceful shutdown. A host binary
 /// only needs `run(AppConfig::from_env()).await` (see `main.rs`).
 pub async fn run(cfg: AppConfig) -> Result<()> {
+    run_with_pages(cfg, Arc::new(|_| None)).await
+}
+
+/// [`run`], for a host whose SPA has public pages that colophon doesn't know.
+/// `host_pages` describes them, so they work at their own address and get a
+/// link preview.
+pub async fn run_with_pages(cfg: AppConfig, host_pages: pages::HostPages) -> Result<()> {
     // --- data + domain ---
     let pool = init_pool(&cfg.database_url).await?;
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(PulldownSyntectRenderer::new());
@@ -100,6 +107,8 @@ pub async fn run(cfg: AppConfig) -> Result<()> {
     // Backfill/heal the media-reference table from existing content, so the
     // download guard can derive each blob's access from the content using it.
     mcp_service.reconcile_media_references().await?;
+
+    let page_service = mcp_service.clone();
 
     // The dev bearer token is a static god-mode credential — refuse to honor it
     // outside development, even if it's left set in the environment.
@@ -250,8 +259,12 @@ pub async fn run(cfg: AppConfig) -> Result<()> {
     }));
 
     // Serve the built SPA; /api/* and /auth/* take precedence (merged above).
-    let index = format!("{}/index.html", cfg.frontend_dist);
-    let spa = ServeDir::new(&cfg.frontend_dist).not_found_service(ServeFile::new(index));
+    let spa = pages::router(
+        page_service,
+        host_pages,
+        cfg.public_base_url.clone(),
+        &cfg.frontend_dist,
+    );
     app = app.fallback_service(spa).layer(TraceLayer::new_for_http());
 
     // Hide the OpenAPI docs/spec outside development (they're baked in at compile

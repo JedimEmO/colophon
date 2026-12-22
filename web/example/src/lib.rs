@@ -12,8 +12,8 @@ use dwind_macros::dwclass;
 use dwui::theme::prelude::ColorsCssVariables;
 use futures_signals::signal::SignalExt;
 
-use colophon_admin_ui::{admin, components, App, APP_KEYFRAMES};
-use router::{make_app_router, Route};
+use colophon_admin_ui::{admin, components, routing, App, APP_KEYFRAMES};
+use router::{route, Route};
 
 #[cfg(not(test))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -22,7 +22,9 @@ async fn main() {
     wasm_log::init(Default::default());
 
     let app = App::new();
-    dominator::replace_dom(&body().parent_node().unwrap(), &body(), main_view(app));
+    // Inside the body, not in its place: Chrome may never draw a page whose body
+    // is gone before the first paint.
+    dominator::append_dom(&body(), main_view(app));
 }
 
 // `DWIND_COLORS` is the palette map consumed by `ColorsCssVariables::new`; dwind
@@ -42,9 +44,10 @@ fn main_view(app: Arc<App>) -> Dom {
 
     html!("div", {
         .dwclass!("text-woodsmoke-100 bg-woodsmoke-950 h-full overflow-y-auto overflow-x-hidden")
+        .apply(routing::handle_links)
         .child(components::top_nav(&app))
         .child(html!("main", {
-            .child_signal(make_app_router().signal().map(clone!(app => move |route| {
+            .child_signal(route().map(clone!(app => move |route| {
                 Some(render(app.clone(), route))
             })))
         }))
@@ -53,6 +56,17 @@ fn main_view(app: Arc<App>) -> Dom {
 }
 
 fn render(app: Arc<App>, route: Route) -> Dom {
+    match &route {
+        Route::Home => routing::set_title(None),
+        Route::Blog => routing::set_title(Some("Blog")),
+        Route::Videos => routing::set_title(Some("Videos")),
+        Route::Projects => routing::set_title(Some("Projects")),
+        Route::About => routing::set_title(Some("About")),
+        Route::Admin(_) => routing::set_title(Some("Admin")),
+        Route::NotFound => routing::set_title(Some("Not found")),
+        // Named by the page, once it has loaded.
+        Route::BlogPost(_) | Route::ProjectDetail(_) => {}
+    }
     match route {
         Route::Home => pages::home::home_page(app),
         Route::Blog => pages::blog::blog_list_page(app),

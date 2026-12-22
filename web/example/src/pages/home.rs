@@ -244,7 +244,7 @@ fn latest_writing(app: Arc<App>) -> Dom {
                 .children(items.into_iter().map(post_card))
             })
         }))
-        .child(view_all("All posts →", "#/blog"))
+        .child(view_all("All posts →", "/blog"))
     })
 }
 
@@ -276,7 +276,7 @@ fn featured_video(app: Arc<App>) -> Dom {
                 }))
             }),
         }))
-        .child(view_all("All videos →", "#/videos"))
+        .child(view_all("All videos →", "/videos"))
     })
 }
 
@@ -302,7 +302,7 @@ fn projects_preview(app: Arc<App>) -> Dom {
                 .children(items.into_iter().map(project_card))
             })
         }))
-        .child(view_all("All projects →", "#/projects"))
+        .child(view_all("All projects →", "/projects"))
     })
 }
 
@@ -327,8 +327,8 @@ fn final_cta(app: &Arc<App>) -> Dom {
             }))
             .child(html!("div", {
                 .dwclass!("flex @sm:flex-row @<sm:flex-col gap-4 m-t-2")
-                .child(cta_link("Read the blog", "#/blog", true))
-                .child(cta_link("About me", "#/about", false))
+                .child(cta_link("Read the blog", "/blog", true))
+                .child(cta_link("About me", "/about", false))
             }))
         }))
     })

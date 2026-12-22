@@ -424,9 +424,9 @@ impl Default for SiteSettings {
                             UI sharing one typed API contract. Write in markdown, publish in a click."
                 .into(),
             hero_primary_label: "Read the blog".into(),
-            hero_primary_href: "#/blog".into(),
+            hero_primary_href: "/blog".into(),
             hero_secondary_label: "Projects".into(),
-            hero_secondary_href: "#/projects".into(),
+            hero_secondary_href: "/projects".into(),
             home_writing_title: "Latest posts".into(),
             home_video_title: "Latest videos".into(),
             home_projects_title: "Projects".into(),

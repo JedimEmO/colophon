@@ -29,15 +29,15 @@ pub fn top_nav(app: &Arc<App>) -> Dom {
         .style("z-index", "10")
         .style("backdrop-filter", "blur(8px)")
         .child(html!("a", {
-            .attr("href", "#/")
+            .attr("href", "/")
             .class("font-code")
             .dwclass!("text-apple-400 font-extrabold")
             .text_signal(site_text(app, |s| s.nav_brand.clone()))
         }))
-        .child(nav_link("Blog", "#/blog"))
-        .child(nav_link("Videos", "#/videos"))
-        .child(nav_link("Projects", "#/projects"))
-        .child(nav_link("About", "#/about"))
+        .child(nav_link("Blog", "/blog"))
+        .child(nav_link("Videos", "/videos"))
+        .child(nav_link("Projects", "/projects"))
+        .child(nav_link("About", "/about"))
     })
 }
 
@@ -113,7 +113,7 @@ pub fn empty_view(message: &str) -> Dom {
 }
 
 pub fn post_card(post: PostSummary) -> Dom {
-    let href = format!("#/blog/{}", post.slug);
+    let href = format!("/blog/{}", post.slug);
     let excerpt = post.excerpt.clone().unwrap_or_default();
     let has_excerpt = !excerpt.is_empty();
     let date = post.published_at.clone().unwrap_or_default();
@@ -267,7 +267,7 @@ fn tag_pill(tech: &str) -> Dom {
 }
 
 pub fn project_card(p: ProjectSummary) -> Dom {
-    let href = format!("#/projects/{}", p.slug);
+    let href = format!("/projects/{}", p.slug);
     let tagline = p.tagline.clone().unwrap_or_default();
     let has_tagline = !tagline.is_empty();
     let tech = p.tech_stack.clone();
@@ -309,7 +309,7 @@ pub fn project_card(p: ProjectSummary) -> Dom {
     })
 }
 
-/// Full project detail view (rendered at `#/projects/{slug}`): the body plus the
+/// Full project detail view (rendered at `/projects/{slug}`): the body plus the
 /// external repo/live links that the card omits.
 pub fn project_detail(p: Project) -> Dom {
     let tagline = p.tagline.clone().unwrap_or_default();

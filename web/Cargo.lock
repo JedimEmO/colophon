@@ -84,7 +84,6 @@ dependencies = [
  "futures-signals",
  "gloo-timers",
  "log",
- "matchit",
  "once_cell",
  "pulldown-cmark",
  "serde_json",
@@ -341,7 +340,6 @@ dependencies = [
  "dwui",
  "futures-signals",
  "log",
- "matchit",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-log",
@@ -856,12 +854,6 @@ name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
-
-[[package]]
-name = "matchit"
-version = "0.8.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f926ade0c4e170215ae43342bf13b9310a437609c81f29f86c5df6657582ef9"
 
 [[package]]
 name = "memchr"

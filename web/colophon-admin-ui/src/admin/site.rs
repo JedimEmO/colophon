@@ -157,7 +157,7 @@ fn site_form(app: Arc<App>, s: SiteSettings) -> Dom {
                 .event(clone!(on_save => move |_: events::Click| on_save()))
             }))
             .child(html!("a", {
-                .attr("href", "#/")
+                .attr("href", "/")
                 .dwclass!("text-sm text-apple-400")
                 .text("View site →")
             }))

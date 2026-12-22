@@ -81,7 +81,7 @@ fn profile_form(app: Arc<App>, p: Profile) -> Dom {
         status,
         on_save,
         list_href: "#/admin".into(),
-        view_href: Some("#/about".into()),
+        view_href: Some("/about".into()),
         app,
     })
 }

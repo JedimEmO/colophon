@@ -35,17 +35,45 @@ async function shot(page: Page, name: string) {
 }
 
 test('public home', async ({ page }) => {
-  await page.goto('/#/');
+  await page.goto('/');
   await boot(page);
   await expect(page.getByRole('heading', { level: 1 })).toContainText(/colophon/i);
   await shot(page, 'home');
 });
 
 test('public blog post', async ({ page }) => {
-  await page.goto('/#/blog/hello-world');
+  await page.goto('/blog/hello-world');
   await boot(page);
   await expect(page.locator('.prose').first()).toBeVisible();
   await shot(page, 'blog-post');
+});
+
+test('a page has its own address, title and link preview', async ({ page, request }) => {
+  // What a link preview reads: the document as served, without running anything.
+  const html = await (await request.get('/blog/hello-world')).text();
+  expect(html).toContain('<meta property="og:title" content="Hello');
+  expect(html).toContain('/blog/hello-world">');
+
+  await page.goto('/blog/hello-world');
+  await boot(page);
+  await expect(page.locator('.prose').first()).toBeVisible();
+  await expect(page).toHaveTitle(/^Hello.* \| colophon$/);
+
+  // Links swap the page without loading the document again, and Back returns.
+  await page.evaluate(() => { (window as any).sameDocument = true; });
+  await page.getByRole('link', { name: 'Projects', exact: true }).first().click();
+  await expect(page).toHaveURL('/projects');
+  await expect(page).toHaveTitle('Projects | colophon');
+  await page.goBack();
+  await expect(page.locator('.prose').first()).toBeVisible();
+  expect(await page.evaluate(() => (window as any).sameDocument)).toBe(true);
+});
+
+test('an old hash address still works', async ({ page }) => {
+  await page.goto('/#/blog/hello-world');
+  await boot(page);
+  await expect(page).toHaveURL('/blog/hello-world');
+  await expect(page.locator('.prose').first()).toBeVisible();
 });
 
 test('admin login screen', async ({ page }) => {
@@ -86,7 +114,7 @@ test('create → publish → view a post', async ({ page }) => {
   await page.waitForTimeout(1500); // let the save round-trip
 
   // public read (published-only) now serves it
-  await page.goto('/#/blog/published-by-e2e');
+  await page.goto('/blog/published-by-e2e');
   await boot(page);
   await expect(page.locator('.prose').first()).toContainText('It works');
 });
@@ -111,7 +139,7 @@ test('public blog hides ACL-restricted posts', async ({ page }) => {
   await create('Public e2e article');
   await create('Members only e2e article', { read: ['aud:premium'], write: ['role:editor'] });
 
-  await page.goto('/#/blog');
+  await page.goto('/blog');
   await boot(page);
   await expect(page.getByText('Public e2e article')).toBeVisible();
   await expect(page.getByText('Members only e2e article')).toHaveCount(0);

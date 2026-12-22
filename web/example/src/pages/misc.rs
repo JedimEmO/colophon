@@ -96,7 +96,10 @@ pub fn project_page(app: Arc<App>, slug: String) -> Dom {
     // down and racks up layout shift (CLS).
     page_container(vec![html!("div", {
         .style("min-height", "100vh")
-        .child(loadable_view(state, project_detail))
+        .child(loadable_view(state, |project| {
+            colophon_admin_ui::routing::set_title(Some(&project.name));
+            project_detail(project)
+        }))
     })])
 }
 
