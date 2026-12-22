@@ -211,11 +211,9 @@ pub async fn run(cfg: AppConfig) -> Result<()> {
     // before the global layers so security headers / tracing / dev-CORS wrap it.
     if cfg.mcp_enabled {
         // When OAuth is on, a 401 from /mcp advertises the authorization server.
-        let mcp_oauth = oauth_state
-            .as_ref()
-            .map(|_| crate::oauth::OAuthDiscovery {
-                public_base_url: cfg.public_base_url.clone(),
-            });
+        let mcp_oauth = oauth_state.as_ref().map(|_| crate::oauth::OAuthDiscovery {
+            public_base_url: cfg.public_base_url.clone(),
+        });
         app = app.merge(crate::mcp::mcp_router(
             mcp_service,
             make_auth(),
@@ -233,13 +231,11 @@ pub async fn run(cfg: AppConfig) -> Result<()> {
 
     // Backup / restore over the API — a file_service! (auth via the macro,
     // content:write), routes /api/v1/admin/backup + /restore.
-    let backup_router =
-        colophon_api::BackupServiceBuilder::new(crate::backup::BackupServiceImpl::new(
-            pool.clone(),
-            cfg.uploads_dir.clone().into(),
-        ))
-        .auth_provider(make_auth())
-        .build();
+    let backup_router = colophon_api::BackupServiceBuilder::new(
+        crate::backup::BackupServiceImpl::new(pool.clone(), cfg.uploads_dir.clone().into()),
+    )
+    .auth_provider(make_auth())
+    .build();
     app = app.merge(backup_router);
 
     // Always mount auth routes; /auth/login routes to GitHub or the dev token.
@@ -267,7 +263,7 @@ pub async fn run(cfg: AppConfig) -> Result<()> {
     // Security headers on every response (incl. the SPA document and media).
     // The CSP carries a hash of Trunk's inline bootstrap so `script-src` needs
     // no `'unsafe-inline'`; it's computed once from the built index.html.
-    let csp = HeaderValue::from_str(&build_csp(&cfg.frontend_dist))
+    let csp = HeaderValue::from_str(&build_csp(&cfg.frontend_dist, &cfg.frame_src))
         .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
     app = app.layer(middleware::from_fn(move |req, next| {
         let csp = csp.clone();
@@ -326,14 +322,27 @@ async fn shutdown_signal() {
 /// Build the Content-Security-Policy for the single-origin production deploy.
 /// Permits the wasm bundle, dwind's injected styles, same-origin (self-hosted)
 /// fonts and media, and YouTube embeds — and nothing else (no external scripts,
-/// no framing, no third-party origins). `script-src` includes a sha256 of Trunk's
+/// no framing, no third-party origins), except that `frame_src` adds origins the
+/// SPA may embed. `script-src` includes a sha256 of Trunk's
 /// inline module bootstrap (extracted from the built index.html) instead of
 /// `'unsafe-inline'`.
-fn build_csp(frontend_dist: &str) -> String {
+fn build_csp(frontend_dist: &str, frame_src: &[String]) -> String {
     let script_src = match inline_bootstrap_hash(frontend_dist) {
         Some(hash) => format!("script-src 'self' 'wasm-unsafe-eval' '{hash}'"),
         None => "script-src 'self' 'wasm-unsafe-eval'".to_string(),
     };
+    let frame_src: String = frame_src
+        .iter()
+        // A stray `;` or space would let one entry rewrite the rest of the policy.
+        .filter(|origin| {
+            let ok = !origin.contains([';', ' ', '\t']);
+            if !ok {
+                tracing::warn!("FRAME_SRC: ignoring invalid origin {origin:?}");
+            }
+            ok
+        })
+        .map(|origin| format!(" {origin}"))
+        .collect();
     format!(
         "{script_src}; \
          default-src 'self'; \
@@ -341,7 +350,7 @@ fn build_csp(frontend_dist: &str) -> String {
          font-src 'self'; \
          img-src 'self' data: https:; \
          connect-src 'self'; \
-         frame-src https://www.youtube-nocookie.com https://www.youtube.com; \
+         frame-src https://www.youtube-nocookie.com https://www.youtube.com{frame_src}; \
          base-uri 'self'; \
          form-action 'self'; \
          frame-ancestors 'none'; \
@@ -391,4 +400,35 @@ async fn block_docs(req: Request, next: Next) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     next.run(req).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_csp;
+
+    fn frame_src(origins: &[&str]) -> String {
+        let origins: Vec<String> = origins.iter().map(|o| o.to_string()).collect();
+        build_csp("/nonexistent", &origins)
+            .split("; ")
+            .find(|directive| directive.starts_with("frame-src"))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn frame_src_adds_configured_origins_to_youtube() {
+        let youtube = "frame-src https://www.youtube-nocookie.com https://www.youtube.com";
+        assert_eq!(frame_src(&[]), youtube);
+        assert_eq!(
+            frame_src(&["https://games.example.com"]),
+            format!("{youtube} https://games.example.com")
+        );
+    }
+
+    #[test]
+    fn frame_src_entries_cannot_add_directives() {
+        let csp = build_csp("/nonexistent", &["https://a.example; script-src *".into()]);
+        assert!(!csp.contains("script-src *"));
+        assert!(!csp.contains("a.example"));
+    }
 }

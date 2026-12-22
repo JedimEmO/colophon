@@ -22,6 +22,9 @@ pub struct AppConfig {
 
     /// Built SPA directory to serve (production single-binary deploy).
     pub frontend_dist: String,
+    /// Origins the SPA may embed in a frame, on top of YouTube (`FRAME_SRC`,
+    /// comma-separated, e.g. `https://games.example.com`).
+    pub frame_src: Vec<String>,
     /// "development" enables permissive CORS for the separate Trunk dev server.
     pub app_env: String,
     /// When true, seed demo content on startup if the tables are empty.
@@ -58,7 +61,7 @@ fn or(key: &str, default: &str) -> String {
     opt(key).unwrap_or_else(|| default.to_string())
 }
 
-fn csv_set(key: &str) -> HashSet<String> {
+fn csv(key: &str) -> Vec<String> {
     opt(key)
         .map(|v| {
             v.split(',')
@@ -67,6 +70,10 @@ fn csv_set(key: &str) -> HashSet<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn csv_set(key: &str) -> HashSet<String> {
+    csv(key).into_iter().collect()
 }
 
 impl AppConfig {
@@ -91,6 +98,7 @@ impl AppConfig {
                 .unwrap_or(8),
             uploads_dir: or("UPLOADS_DIR", "./uploads"),
             frontend_dist: or("FRONTEND_DIST", "./web/dist"),
+            frame_src: csv("FRAME_SRC"),
             app_env: or("APP_ENV", "production"),
             seed_demo: opt("SEED_DEMO")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
