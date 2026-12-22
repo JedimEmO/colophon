@@ -55,10 +55,9 @@ pub fn match_route(hash: &str) -> Option<Route> {
                 Route::PostEdit(id.to_string())
             } else if let Some(id) = other.strip_prefix("/videos/edit/") {
                 Route::VideoEdit(id.to_string())
-            } else if let Some(id) = other.strip_prefix("/projects/edit/") {
-                Route::ProjectEdit(id.to_string())
             } else {
-                return None;
+                let id = other.strip_prefix("/projects/edit/")?;
+                Route::ProjectEdit(id.to_string())
             }
         }
     })
