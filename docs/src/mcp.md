@@ -10,6 +10,16 @@ and projects; get/update the profile and site copy; render markdown; and `whoami
 straight into the same service layer as the REST API, so slug generation, markdown rendering,
 and validation behave identically.
 
+Images don't travel through a tool call. `upload_image` answers with an address that takes one
+image, once, within ten minutes; the client sends the file there with a plain `PUT`:
+
+```bash
+curl -T photo.jpg "https://your.domain/api/media/upload/<ticket>"
+```
+
+The answer has the `file_id` to use as a cover image, or in markdown as
+`![alt](/api/media/download/<file_id>)`.
+
 ## Connecting
 
 Point an MCP client at `https://your.domain/mcp`. In production, clients log in through the

@@ -220,16 +220,17 @@ pub async fn run_with(cfg: AppConfig, host: Host) -> Result<()> {
     // Media upload/download. Upload is admin-gated by the macro; download is
     // ACL-guarded (cookie or bearer) so a restricted post's images are protected
     // — a blob is served only to a caller some referencing content admits.
-    let media_router = colophon_api::MediaServiceBuilder::new(MediaServiceImpl::new(media_storage))
-        .auth_provider(make_auth())
-        .build()
-        .layer(axum::middleware::from_fn_with_state(
-            crate::media::MediaGuardState {
-                service: mcp_service.clone(),
-                auth: Arc::new(make_auth()),
-            },
-            crate::media::media_acl_guard,
-        ));
+    let media_router =
+        colophon_api::MediaServiceBuilder::new(MediaServiceImpl::new(media_storage.clone()))
+            .auth_provider(make_auth())
+            .build()
+            .layer(axum::middleware::from_fn_with_state(
+                crate::media::MediaGuardState {
+                    service: mcp_service.clone(),
+                    auth: Arc::new(make_auth()),
+                },
+                crate::media::media_acl_guard,
+            ));
     app = app.merge(media_router);
 
     // Authenticated MCP server at /mcp (Bearer content:write). Built before the
@@ -240,8 +241,12 @@ pub async fn run_with(cfg: AppConfig, host: Host) -> Result<()> {
         let mcp_oauth = oauth_state.as_ref().map(|_| crate::oauth::OAuthDiscovery {
             public_base_url: cfg.public_base_url.clone(),
         });
+        let uploads = Arc::new(crate::media::UploadTickets::new(media_storage));
+        app = app.merge(crate::media::ticket_router(uploads.clone()));
         app = app.merge(crate::mcp::mcp_router(
             mcp_service,
+            uploads,
+            cfg.public_base_url.clone(),
             make_auth(),
             cfg.mcp_allowed_hosts.clone(),
             mcp_oauth,

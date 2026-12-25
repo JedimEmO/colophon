@@ -6,14 +6,19 @@
 //! deleting content does not remove media it referenced. Both are acceptable at
 //! single-author scale and are the obvious next iteration if media volume grows.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use axum::extract::{Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use axum::routing::put;
+use axum::{Json, Router};
 use colophon_api::{
     MediaServiceDownloadByFileIdPath, MediaServiceFileError, MediaServiceTrait,
     MediaServiceUploadPart, MediaServiceUploadPath, UploadResponse,
@@ -42,6 +47,8 @@ fn detect_image_type(data: &[u8]) -> Option<&'static str> {
         None
     }
 }
+
+const NOT_AN_IMAGE: &str = "uploaded file is not a valid image (PNG, JPEG, WebP, or GIF)";
 
 /// File extension for a (already validated) image content-type.
 fn ext_for(content_type: &str) -> &'static str {
@@ -212,9 +219,7 @@ impl MediaServiceTrait for MediaServiceImpl {
                 }
                 // Validate by magic bytes, not the client-declared content type.
                 let Some(content_type) = detect_image_type(&data) else {
-                    return Err(MediaServiceFileError::BadRequest(
-                        "uploaded file is not a valid image (PNG, JPEG, WebP, or GIF)".to_string(),
-                    ));
+                    return Err(MediaServiceFileError::BadRequest(NOT_AN_IMAGE.to_string()));
                 };
                 let response = self
                     .storage
@@ -265,6 +270,78 @@ impl MediaServiceTrait for MediaServiceImpl {
             response = response.content_type(content_type)?;
         }
         Ok(response)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Upload tickets
+// ---------------------------------------------------------------------------
+
+const TICKET_TTL: Duration = Duration::from_secs(600);
+/// The same cap as the multipart upload in the API contract.
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+/// One-time upload addresses. An MCP tool can't take a file, and its caller
+/// doesn't hold the bearer token, so an admin's tool call gets an address that
+/// accepts a single image instead.
+pub struct UploadTickets {
+    storage: Arc<MediaStorage>,
+    /// File name and time of issue, by ticket.
+    issued: Mutex<HashMap<String, (String, Instant)>>,
+}
+
+impl UploadTickets {
+    pub fn new(storage: Arc<MediaStorage>) -> Self {
+        Self {
+            storage,
+            issued: Mutex::default(),
+        }
+    }
+
+    /// The path that takes the image. The caller must be allowed to upload.
+    pub fn issue(&self, file_name: String) -> String {
+        let ticket = uuid::Uuid::new_v4().to_string();
+        let path = format!("/api/media/upload/{ticket}");
+        let mut issued = self.issued.lock().unwrap();
+        issued.retain(|_, (_, at)| at.elapsed() < TICKET_TTL);
+        issued.insert(ticket, (file_name, Instant::now()));
+        path
+    }
+
+    fn redeem(&self, ticket: &str) -> Option<String> {
+        let (file_name, at) = self.issued.lock().unwrap().remove(ticket)?;
+        (at.elapsed() < TICKET_TTL).then_some(file_name)
+    }
+}
+
+pub fn ticket_router(tickets: Arc<UploadTickets>) -> Router {
+    Router::new()
+        .route("/api/media/upload/{ticket}", put(upload_with_ticket))
+        .layer(DefaultBodyLimit::max(MAX_IMAGE_BYTES))
+        .with_state(tickets)
+}
+
+async fn upload_with_ticket(
+    State(tickets): State<Arc<UploadTickets>>,
+    Path(ticket): Path<String>,
+    data: Bytes,
+) -> Response {
+    let Some(file_name) = tickets.redeem(&ticket) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(content_type) = detect_image_type(&data) else {
+        return (StatusCode::BAD_REQUEST, NOT_AN_IMAGE).into_response();
+    };
+    match tickets
+        .storage
+        .save(data.into(), &file_name, content_type)
+        .await
+    {
+        Ok(upload) => Json(upload).into_response(),
+        Err(e) => {
+            error!(error = %e, "failed to store uploaded media");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 

@@ -22,6 +22,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CmsAuthProvider;
+use crate::media::UploadTickets;
+use crate::oauth::resolve_base_url;
 use crate::service::CmsServiceImpl;
 use colophon_api::{
     CmsServiceTrait, CreatePostRequest, CreateProjectRequest, CreateVideoRequest, MeResponse, Post,
@@ -35,6 +37,8 @@ const WRITE: &str = "content:write";
 #[derive(Clone)]
 pub struct CmsTools {
     service: Arc<CmsServiceImpl>,
+    uploads: Arc<UploadTickets>,
+    public_base_url: Option<String>,
     // Read by the `#[tool_handler]`-generated dispatch (dead-code pass misses it).
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
@@ -69,9 +73,15 @@ fn user_from(ctx: &rmcp::service::RequestContext<RoleServer>) -> AuthenticatedUs
 
 #[tool_router]
 impl CmsTools {
-    pub fn new(service: Arc<CmsServiceImpl>) -> Self {
+    pub fn new(
+        service: Arc<CmsServiceImpl>,
+        uploads: Arc<UploadTickets>,
+        public_base_url: Option<String>,
+    ) -> Self {
         Self {
             service,
+            uploads,
+            public_base_url,
             tool_router: Self::tool_router(),
         }
     }
@@ -396,6 +406,30 @@ impl CmsTools {
         Ok(Json(resp.body))
     }
 
+    #[tool(
+        description = "Get a one-time address to upload an image to (PNG, JPEG, WebP or GIF, up \
+                       to 10 MiB, valid for 10 minutes). Send the file as the raw body of a PUT, \
+                       e.g. `curl -T photo.jpg <upload_url>`. The answer has a `file_id`: use it \
+                       as `cover_image_id` or in `screenshot_ids`, or show the image in markdown \
+                       with `![alt](/api/media/download/<file_id>)`."
+    )]
+    async fn upload_image(
+        &self,
+        Parameters(a): Parameters<UploadImageArgs>,
+        ctx: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<UploadAddress>, McpError> {
+        let headers = ctx
+            .extensions
+            .get::<Parts>()
+            .map(|parts| parts.headers.clone())
+            .unwrap_or_default();
+        let origin = resolve_base_url(self.public_base_url.as_deref(), &headers);
+        let path = self.uploads.issue(a.file_name);
+        Ok(Json(UploadAddress {
+            upload_url: format!("{origin}{path}"),
+        }))
+    }
+
     #[tool(description = "Render markdown to sanitized HTML using the site's pipeline.")]
     async fn render_markdown(
         &self,
@@ -489,6 +523,17 @@ pub struct UpdateProjectArgs {
     pub patch: UpdateProjectRequest,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UploadImageArgs {
+    /// The name to keep the image under, e.g. "photo.jpg".
+    pub file_name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UploadAddress {
+    pub upload_url: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Deleted {
     pub deleted: bool,
@@ -505,13 +550,21 @@ pub struct Deleted {
 /// `None` keeps the bare-401 behaviour (local dev / tests).
 pub fn mcp_router(
     service: Arc<CmsServiceImpl>,
+    uploads: Arc<UploadTickets>,
+    public_base_url: Option<String>,
     auth: CmsAuthProvider,
     allowed_hosts: Vec<String>,
     oauth: Option<crate::oauth::OAuthDiscovery>,
 ) -> Router {
     let config = StreamableHttpServerConfig::default().with_allowed_hosts(allowed_hosts);
     let svc = StreamableHttpService::new(
-        move || Ok(CmsTools::new(service.clone())),
+        move || {
+            Ok(CmsTools::new(
+                service.clone(),
+                uploads.clone(),
+                public_base_url.clone(),
+            ))
+        },
         Arc::new(LocalSessionManager::default()),
         config,
     );
