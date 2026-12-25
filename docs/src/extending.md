@@ -43,13 +43,19 @@ Put a `card.jpg` (1200x630) at the root of the build to give the other pages a p
 Leave the description, canonical and `og:` tags out of `index.html`, because the server writes them.
 Set `PUBLIC_BASE_URL` in production; the previews need absolute addresses.
 
-A host with public pages of its own describes them by starting the server with `run_with_pages`:
+A host with public pages of its own describes them by starting the server with `run_with`:
 
 ```rust
-colophon_server::run_with_pages(cfg, Arc::new(|path| {
-    (path == "/games").then(|| PageMeta { title: "Games".into(), ..Default::default() })
-})).await
+colophon_server::run_with(cfg, Host {
+    pages: Arc::new(|path| {
+        (path == "/games").then(|| PageMeta { title: "Games".into(), ..Default::default() })
+    }),
+    ..Default::default()
+}).await
 ```
+
+`Host::routes` takes an axum `Router` with API routes of the host's own.
+They run without authentication.
 
 An address in the form `/#/blog/<slug>` opens the same page, and is rewritten to the real path.
 

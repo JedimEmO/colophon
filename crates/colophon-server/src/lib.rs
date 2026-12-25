@@ -87,13 +87,30 @@ pub fn build_router<A: AuthProvider + 'static>(service: CmsServiceImpl, auth: A)
 /// security-header/CSP layers, then serves with graceful shutdown. A host binary
 /// only needs `run(AppConfig::from_env()).await` (see `main.rs`).
 pub async fn run(cfg: AppConfig) -> Result<()> {
-    run_with_pages(cfg, Arc::new(|_| None)).await
+    run_with(cfg, Host::default()).await
 }
 
-/// [`run`], for a host whose SPA has public pages that colophon doesn't know.
-/// `host_pages` describes them, so they work at their own address and get a
-/// link preview.
-pub async fn run_with_pages(cfg: AppConfig, host_pages: pages::HostPages) -> Result<()> {
+/// What a host adds to colophon.
+pub struct Host {
+    /// Describes the SPA's public pages that colophon doesn't know, so they work
+    /// at their own address and get a link preview.
+    pub pages: pages::HostPages,
+    /// Routes of the host's own. They get the security headers, but no
+    /// authentication; a path that colophon already serves panics at startup.
+    pub routes: Router,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            pages: Arc::new(|_| None),
+            routes: Router::new(),
+        }
+    }
+}
+
+/// [`run`], for a host with pages or routes of its own.
+pub async fn run_with(cfg: AppConfig, host: Host) -> Result<()> {
     // --- data + domain ---
     let pool = init_pool(&cfg.database_url).await?;
     let renderer: Arc<dyn MarkdownRenderer> = Arc::new(PulldownSyntectRenderer::new());
@@ -258,10 +275,12 @@ pub async fn run_with_pages(cfg: AppConfig, host_pages: pages::HostPages) -> Res
         session_ttl_secs: cfg.jwt_ttl_hours * 3600,
     }));
 
+    app = app.merge(host.routes);
+
     // Serve the built SPA; /api/* and /auth/* take precedence (merged above).
     let spa = pages::router(
         page_service,
-        host_pages,
+        host.pages,
         cfg.public_base_url.clone(),
         &cfg.frontend_dist,
     );
